@@ -110,3 +110,5 @@ curl --silent --show-error --fail-with-body --connect-timeout 5 --max-time 15 \
 The first submission returns `201` with a `Location` header. A matching retry returns `200` and the same deployment ID. For replay comparison the API normalizes repository and commit casing and stores rollout timestamps in UTC at microsecond precision. Reusing a rollout ID with changed metadata for the same target returns `409`. Resolve conflicts before retrying. Invalid fields return `400`, missing or invalid credentials return `401`, and an unregistered target returns `404`.
 
 The intake endpoint accepts the JSON contract above. A GitHub-hosted runner would need a reachable HTTPS endpoint. For local development, use the loopback API from the same machine.
+
+hi everyone
