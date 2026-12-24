@@ -1,2 +1,112 @@
-# Aanvaya
+# ReleaseLens
 
+ReleaseLens records successful deployments and exposes a release history for each project. The backend is a single Java 21 and Spring Boot API backed by PostgreSQL. See the [high-level design](docs/HLD.md) and [implementation plan](docs/IMPLEMENTATION_PLAN.md) for the service boundaries and remaining work.
+
+## Run locally
+
+Use Java 21 or later, Maven, and PostgreSQL 16. Run the commands from the repository root. The first command creates credentials when `.env` is absent.
+
+```sh
+if [ ! -e .env ]; then
+  (
+    umask 077
+    sed -e "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$(openssl rand -hex 32)/" \
+        -e "s/^RELEASELENS_ADMIN_TOKEN=$/RELEASELENS_ADMIN_TOKEN=$(openssl rand -hex 32)/" \
+        .env.example > .env
+  )
+fi
+set -a
+. ./.env
+set +a
+```
+
+### Start PostgreSQL
+
+For Docker Compose, start the database with this command.
+
+```sh
+docker compose up -d --wait postgres
+```
+
+Compose keeps PostgreSQL data in the `postgres-data` volume and publishes the database port on loopback.
+
+With native PostgreSQL, use an existing database and owner role with the credentials in `.env`, or create a project-local cluster with the commands below. Set `POSTGRES_PORT` in `.env` to an available port before sourcing the file.
+
+```sh
+mkdir -p -m 700 .local
+initdb -D .local/postgres --auth-local=peer --auth-host=scram-sha-256 --no-locale --encoding=UTF8
+pg_ctl -D .local/postgres -l .local/postgres.log \
+  -o "-h 127.0.0.1 -p $POSTGRES_PORT -k '$PWD/.local'" -w start
+psql -X -v ON_ERROR_STOP=1 -h "$PWD/.local" -p "$POSTGRES_PORT" -d postgres <<'SQL'
+\getenv db_user POSTGRES_USER
+\getenv db_name POSTGRES_DB
+\getenv db_password POSTGRES_PASSWORD
+CREATE ROLE :"db_user" LOGIN PASSWORD :'db_password';
+CREATE DATABASE :"db_name" OWNER :"db_user";
+SQL
+```
+
+For an initialized native cluster, use the same `pg_ctl ... start` command when the server is stopped. The native data files and `.env` are ignored by Git.
+
+### Start the API
+
+```sh
+mvn -f backend/pom.xml package
+java -jar backend/target/releaselens-api-0.1.0-SNAPSHOT.jar
+```
+
+Flyway applies the [initial migration](backend/src/main/resources/db/migration/V1__release_catalog.sql) on startup. The API binds to loopback by default. Check readiness from a second terminal.
+
+```sh
+curl -fsS "http://127.0.0.1:${RELEASELENS_PORT:-8080}/actuator/health/readiness"
+```
+
+## API
+
+Use `Authorization: Bearer <token>` and send JSON for requests with a body. The configured administrator token manages the catalog and reads deployment history. A separate ingestion token is returned at project creation and rotation. Store that token in the deployment workflow's secrets.
+
+| Method and path | Credential | Behavior |
+| --- | --- | --- |
+| `GET /actuator/health/liveness` | Public | Reports that the API process is live |
+| `GET /actuator/health/readiness` | Public | Reports whether the API can use PostgreSQL |
+| `POST /api/v1/projects` | Admin | Creates a project with `slug`, `name`, and `repository` and returns its project record and ingestion token |
+| `GET /api/v1/projects` | Admin | Lists projects by slug |
+| `GET /api/v1/projects/{projectId}` | Admin | Reads a project |
+| `POST /api/v1/projects/{projectId}/ingestion-token` | Admin | Rotates the project token and returns its replacement |
+| `POST /api/v1/projects/{projectId}/services` | Admin | Registers a service with JSON field `key` |
+| `GET /api/v1/projects/{projectId}/services` | Admin | Lists registered service keys |
+| `POST /api/v1/projects/{projectId}/environments` | Admin | Registers an environment with JSON field `key` |
+| `GET /api/v1/projects/{projectId}/environments` | Admin | Lists registered environment keys |
+| `POST /api/v1/ingest/projects/{projectId}/deployments` | Project ingestion token | Records a successful rollout |
+| `GET /api/v1/projects/{projectId}/deployments` | Admin | Lists deployments by rollout time, latest first, with optional `serviceKey` and `environmentKey` filters |
+| `GET /api/v1/projects/{projectId}/deployments/{deploymentId}` | Admin | Returns `deployment` and `previousDeploymentId` within the same target |
+
+List endpoints accept `limit` from 1 to 100 and a nonnegative `offset`. Defaults are 50 and 0. Key fields accept lowercase letters, digits, and hyphens separating segments. A repository uses GitHub's `owner/name` format.
+
+## Report a deployment from CI
+
+Register the project and both target keys before connecting CI. After the rollout succeeds, set `ROLLOUT_ID`, `RELEASE_VERSION`, `DEPLOYED_COMMIT_SHA`, and `DEPLOYED_AT` from that rollout. The commit SHA must be full length and the timestamp must include a UTC offset. Reuse the same rollout metadata when delivery is retried.
+
+```sh
+set -eu
+payload=$(jq -n \
+  --arg repository "$GITHUB_REPOSITORY" \
+  --arg serviceKey "$SERVICE_KEY" \
+  --arg environmentKey "$ENVIRONMENT_KEY" \
+  --arg externalDeploymentId "$ROLLOUT_ID" \
+  --arg version "$RELEASE_VERSION" \
+  --arg commitSha "$DEPLOYED_COMMIT_SHA" \
+  --arg deployedAt "$DEPLOYED_AT" \
+  '{$repository, $serviceKey, $environmentKey, $externalDeploymentId, $version, $commitSha, $deployedAt}')
+
+curl --silent --show-error --fail-with-body --connect-timeout 5 --max-time 15 \
+  --retry 4 --retry-max-time 60 \
+  -H "Authorization: Bearer $RELEASELENS_INGESTION_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data "$payload" \
+  "${RELEASELENS_BASE_URL%/}/api/v1/ingest/projects/$PROJECT_ID/deployments"
+```
+
+The first submission returns `201` with a `Location` header. A matching retry returns `200` and the same deployment ID. For replay comparison the API normalizes repository and commit casing and stores rollout timestamps in UTC at microsecond precision. Reusing a rollout ID with changed metadata for the same target returns `409`. Resolve conflicts before retrying. Invalid fields return `400`, missing or invalid credentials return `401`, and an unregistered target returns `404`.
+
+The intake endpoint accepts the JSON contract above. A GitHub-hosted runner would need a reachable HTTPS endpoint. For local development, use the loopback API from the same machine.

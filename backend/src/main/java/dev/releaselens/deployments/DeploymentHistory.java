@@ -1,0 +1,148 @@
+package dev.releaselens.deployments;
+
+import java.sql.Types;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import dev.releaselens.catalog.ProjectCatalog;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+class DeploymentHistory {
+    private static final String PROVIDER = "github-actions";
+
+    private final JdbcClient jdbc;
+    private final ProjectCatalog catalog;
+
+    DeploymentHistory(JdbcClient jdbc, ProjectCatalog catalog) {
+        this.jdbc = jdbc;
+        this.catalog = catalog;
+    }
+
+    record Deployment(UUID id, UUID projectId, String serviceKey, String environmentKey, String provider,
+            String externalDeploymentId, String version, String commitSha, OffsetDateTime deployedAt,
+            OffsetDateTime receivedAt) {}
+
+    record Registration(Deployment deployment, boolean created) {}
+    record DeploymentDetail(Deployment deployment, UUID previousDeploymentId) {}
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Registration register(UUID projectId, String authorization, DeploymentController.DeploymentReport report) {
+        String repository = catalog.ingestionRepository(projectId, authorization);
+        if (!repository.equalsIgnoreCase(report.repository())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Repository does not match the registered project");
+        }
+        catalog.requireTarget(projectId, report.serviceKey(), report.environmentKey());
+        OffsetDateTime deployedAt = parseDeploymentTime(report.deployedAt());
+        String commitSha = report.commitSha().toLowerCase(Locale.ROOT);
+
+        var inserted = jdbc.sql("""
+                INSERT INTO deployments
+                    (project_id, service_key, environment_key, provider, external_deployment_id,
+                     version, commit_sha, deployed_at)
+                VALUES
+                    (:projectId, :serviceKey, :environmentKey, :provider, :externalId,
+                     :version, :commitSha, :deployedAt)
+                ON CONFLICT ON CONSTRAINT deployments_rollout_identity DO NOTHING
+                RETURNING *
+                """)
+                .param("projectId", projectId)
+                .param("serviceKey", report.serviceKey())
+                .param("environmentKey", report.environmentKey())
+                .param("provider", PROVIDER)
+                .param("externalId", report.externalDeploymentId())
+                .param("version", report.version())
+                .param("commitSha", commitSha)
+                .param("deployedAt", deployedAt)
+                .query(Deployment.class)
+                .optional();
+        if (inserted.isPresent()) {
+            return new Registration(inserted.get(), true);
+        }
+
+        // A separate statement sees the winning row even when a concurrent insert caused the conflict.
+        Deployment existing = jdbc.sql("""
+                SELECT * FROM deployments
+                WHERE project_id = :projectId AND service_key = :serviceKey
+                  AND environment_key = :environmentKey AND provider = :provider
+                  AND external_deployment_id = :externalId
+                """)
+                .param("projectId", projectId)
+                .param("serviceKey", report.serviceKey())
+                .param("environmentKey", report.environmentKey())
+                .param("provider", PROVIDER)
+                .param("externalId", report.externalDeploymentId())
+                .query(Deployment.class)
+                .single();
+        if (!existing.version().equals(report.version())
+                || !existing.commitSha().equals(commitSha)
+                || !existing.deployedAt().isEqual(deployedAt)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Deployment ID is already registered with different metadata");
+        }
+        return new Registration(existing, false);
+    }
+
+    List<Deployment> list(UUID projectId, String serviceKey, String environmentKey, int limit, int offset) {
+        catalog.requireProject(projectId);
+        return jdbc.sql("""
+                SELECT * FROM deployments
+                WHERE project_id = :projectId
+                  AND service_key = COALESCE(:serviceKey, service_key)
+                  AND environment_key = COALESCE(:environmentKey, environment_key)
+                ORDER BY deployed_at DESC, id DESC LIMIT :limit OFFSET :offset
+                """)
+                .param("projectId", projectId)
+                .param("serviceKey", serviceKey, Types.VARCHAR)
+                .param("environmentKey", environmentKey, Types.VARCHAR)
+                .param("limit", limit)
+                .param("offset", offset)
+                .query(Deployment.class)
+                .list();
+    }
+
+    DeploymentDetail get(UUID projectId, UUID deploymentId) {
+        Deployment deployment = jdbc.sql("SELECT * FROM deployments WHERE project_id = :projectId AND id = :id")
+                .param("projectId", projectId)
+                .param("id", deploymentId)
+                .query(Deployment.class)
+                .optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Deployment not found"));
+        UUID previousId = jdbc.sql("""
+                SELECT id FROM deployments
+                WHERE project_id = :projectId AND service_key = :serviceKey
+                  AND environment_key = :environmentKey AND deployed_at < :deployedAt
+                ORDER BY deployed_at DESC, id DESC LIMIT 1
+                """)
+                .param("projectId", projectId)
+                .param("serviceKey", deployment.serviceKey())
+                .param("environmentKey", deployment.environmentKey())
+                .param("deployedAt", deployment.deployedAt())
+                .query(UUID.class)
+                .optional()
+                .orElse(null);
+        return new DeploymentDetail(deployment, previousId);
+    }
+
+    private OffsetDateTime parseDeploymentTime(String value) {
+        try {
+            OffsetDateTime utc = OffsetDateTime.parse(value).withOffsetSameInstant(ZoneOffset.UTC);
+            if (utc.getYear() >= 1 && utc.getYear() <= 9999) {
+                return utc.truncatedTo(ChronoUnit.MICROS);
+            }
+        } catch (DateTimeParseException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "deployedAt must be an ISO-8601 timestamp with a UTC offset", exception);
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "deployedAt is outside the supported year range");
+    }
+}
