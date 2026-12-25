@@ -4,6 +4,8 @@ ReleaseLens records successful deployments and exposes a release history for eac
 
 The [integration guide](docs/INTEGRATIONS.md) covers GitHub webhooks, the reusable GitHub Actions workflow, credentials, and the local OpenTelemetry and Prometheus stack.
 
+The [Kafka guide](docs/KAFKA.md) describes the deployment event contract, the transactional outbox, and how to enable the local broker and publisher.
+
 ## Run locally
 
 Use Java 21 or later, Maven, and PostgreSQL 16. Run the commands from the repository root. The first command creates credentials when `.env` is absent.

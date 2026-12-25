@@ -56,14 +56,19 @@ class DeploymentHistory {
         String commitSha = report.commitSha().toLowerCase(Locale.ROOT);
 
         var inserted = jdbc.sql("""
-                INSERT INTO deployments
-                    (project_id, service_key, environment_key, provider, external_deployment_id,
-                     version, commit_sha, deployed_at)
-                VALUES
-                    (:projectId, :serviceKey, :environmentKey, :provider, :externalId,
-                     :version, :commitSha, :deployedAt)
-                ON CONFLICT ON CONSTRAINT deployments_rollout_identity DO NOTHING
-                RETURNING *
+                WITH inserted AS (
+                    INSERT INTO deployments
+                        (project_id, service_key, environment_key, provider, external_deployment_id,
+                         version, commit_sha, deployed_at)
+                    VALUES
+                        (:projectId, :serviceKey, :environmentKey, :provider, :externalId,
+                         :version, :commitSha, :deployedAt)
+                    ON CONFLICT ON CONSTRAINT deployments_rollout_identity DO NOTHING
+                    RETURNING *
+                ), queued AS (
+                    INSERT INTO deployment_outbox (deployment_id) SELECT id FROM inserted
+                )
+                SELECT * FROM inserted
                 """)
                 .param("projectId", projectId)
                 .param("serviceKey", report.serviceKey())

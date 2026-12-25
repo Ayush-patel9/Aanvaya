@@ -17,7 +17,7 @@ The first milestone provides a durable deployment history. A project administrat
 | Analysis worker | Compare pre- and post-release metrics, flag candidate regressions, and rank suspicious trace paths | Later Python service once telemetry and comparison contracts are stable |
 | Change analysis | Resolve commit ranges and collect code-change evidence | Later core module or worker task, depending on its execution requirements |
 | Investigation worker | Assemble structured findings into an evidence-linked explanation | Later service when investigation runs have an independent lifecycle |
-| Kafka | Deliver durable analysis and investigation events | Later, when asynchronous work and replay justify it |
+| Kafka | Deliver versioned deployment events to asynchronous consumers | Opt-in local broker and transactional outbox publisher |
 | Developer interface | Display releases, comparisons, investigations, and confirmation feedback | Later client of the core API |
 
 The core API can keep ingestion and release history in separate code modules while sharing a deployment transaction. Split ingestion into a deployable when its traffic, availability, or access requirements need independent operation. Start trace and regression analysis in one worker and split them only if they need different scaling or ownership. Add Redis if a specific cache or short-lived coordination need emerges.
@@ -30,12 +30,18 @@ sequenceDiagram
     participant CI as GitHub or Actions
     participant API as ReleaseLens core API
     participant DB as PostgreSQL
+    participant Publisher as Outbox publisher
+    participant Kafka as Kafka
     Admin->>API: Register project, service, and environment
     API->>DB: Store catalog and project credential digest
     CI->>API: Submit a signed webhook or authenticated deployment report
-    API->>DB: Validate registration and insert deployment
+    API->>DB: Validate registration and insert deployment with outbox entry
     DB-->>API: Committed deployment or existing matching record
     API-->>CI: Acknowledge the committed deployment
+    Publisher->>DB: Lock and read pending outbox entry
+    Publisher->>Kafka: Publish deployment.recorded
+    Kafka-->>Publisher: Acknowledge publication
+    Publisher->>DB: Record publication time
     Admin->>API: Read release history
     API->>DB: Load releases and applicable previous deployment
     API-->>Admin: Persisted release metadata
@@ -57,6 +63,6 @@ Prometheus and Tempo own raw telemetry. GitHub owns source history. When the ana
 
 Once a release is recorded, a later analysis worker can compare a valid pre-release baseline with a sufficient post-release window. A detected change becomes a candidate regression linked to the deployment. Trace analysis and commit comparison then generate hypotheses. An investigation report should cite the evidence that supports or contradicts each hypothesis. Developers confirm or reject leads through the product.
 
-When a broker is introduced, a migration can add a transactional outbox so the deployment and its event commit together. A publisher can retry delivery, and workers can deduplicate by event ID. Historical deployments should enter that workflow through an explicit backfill policy.
+The Kafka publisher delivers new deployments from the transactional outbox. Future analysis workers can consume the deployment topic and deduplicate by event ID. See the [Kafka event contract and local setup](KAFKA.md).
 
 The design follows sections 3, 5, 8, and 10 of the [ReleaseLens project blueprint](../ReleaseLens%20Aesthetic%20Complete%20Blueprint.pdf).

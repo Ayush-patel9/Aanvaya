@@ -53,10 +53,19 @@ Verification used PostgreSQL 16.15 in a separate local database. Twelve concurre
 
 A disposable Compose stack verified signed webhook intake, replay deduplication, secret rotation, and metrics access. Prometheus scraped the API and read an application metric sent through the Collector. The Collector also received API traces.
 
+## 6. Stream deployment events
+
+- [x] Store new deployments and their outbox entries atomically.
+- [x] Provide a local Kafka broker and versioned deployment topic.
+- [x] Publish pending deployments with acknowledgement and retry.
+- [x] Document event fields, delivery semantics, and local setup.
+
+Verification used a disposable PostgreSQL and Kafka stack. The API accepted a deployment during a broker outage and a replay left one outbox entry. After the broker restarted, the publisher delivered the event and PostgreSQL recorded the acknowledgement.
+
 ## Later milestones
 
 - [ ] Define minimum traffic and baseline eligibility before implementing regression detection.
 - [ ] Run detection and trace analysis in a Python worker once the analysis input and output contracts are stable.
-- [ ] Add the transactional outbox, Kafka, and consumer deduplication when asynchronous processing needs delivery guarantees. Decide how existing deployments enter the pipeline before enabling backfill.
+- [ ] Deduplicate Kafka events in the analysis consumer and decide how earlier deployments enter the pipeline.
 - [ ] Add commit-range evidence, then investigation and developer feedback. Add separate persistence for those records when their workflows are implemented.
 - [ ] Define operator identities, project roles, TLS termination, backup/restore, and production ingress limits before an external rollout.
