@@ -2,6 +2,8 @@
 
 ReleaseLens records successful deployments and exposes a release history for each project. The backend is a single Java 21 and Spring Boot API backed by PostgreSQL. See the [high-level design](docs/HLD.md) and [implementation plan](docs/IMPLEMENTATION_PLAN.md) for the service boundaries and remaining work.
 
+The [integration guide](docs/INTEGRATIONS.md) covers GitHub webhooks, the reusable GitHub Actions workflow, credentials, and the local OpenTelemetry and Prometheus stack.
+
 ## Run locally
 
 Use Java 21 or later, Maven, and PostgreSQL 16. Run the commands from the repository root. The first command creates credentials when `.env` is absent.
@@ -12,6 +14,8 @@ if [ ! -e .env ]; then
     umask 077
     sed -e "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$(openssl rand -hex 32)/" \
         -e "s/^RELEASELENS_ADMIN_TOKEN=$/RELEASELENS_ADMIN_TOKEN=$(openssl rand -hex 32)/" \
+        -e "s/^RELEASELENS_METRICS_TOKEN=$/RELEASELENS_METRICS_TOKEN=$(openssl rand -hex 32)/" \
+        -e "s/^RELEASELENS_GITHUB_WEBHOOK_KEY=$/RELEASELENS_GITHUB_WEBHOOK_KEY=$(openssl rand -hex 32)/" \
         .env.example > .env
   )
 fi
@@ -69,15 +73,18 @@ Use `Authorization: Bearer <token>` and send JSON for requests with a body. The 
 | --- | --- | --- |
 | `GET /actuator/health/liveness` | Public | Reports that the API process is live |
 | `GET /actuator/health/readiness` | Public | Reports whether the API can use PostgreSQL |
+| `GET /actuator/prometheus` | Metrics token | Exposes API metrics in Prometheus format |
 | `POST /api/v1/projects` | Admin | Creates a project with `slug`, `name`, and `repository` and returns its project record and ingestion token |
 | `GET /api/v1/projects` | Admin | Lists projects by slug |
 | `GET /api/v1/projects/{projectId}` | Admin | Reads a project |
 | `POST /api/v1/projects/{projectId}/ingestion-token` | Admin | Rotates the project token and returns its replacement |
+| `POST /api/v1/projects/{projectId}/github-webhook` | Admin | Configures or rotates the project's GitHub webhook |
 | `POST /api/v1/projects/{projectId}/services` | Admin | Registers a service with JSON field `key` |
 | `GET /api/v1/projects/{projectId}/services` | Admin | Lists registered service keys |
 | `POST /api/v1/projects/{projectId}/environments` | Admin | Registers an environment with JSON field `key` |
 | `GET /api/v1/projects/{projectId}/environments` | Admin | Lists registered environment keys |
 | `POST /api/v1/ingest/projects/{projectId}/deployments` | Project ingestion token | Records a successful rollout |
+| `POST /api/v1/ingest/projects/{projectId}/github` | GitHub signature | Records a successful GitHub deployment status |
 | `GET /api/v1/projects/{projectId}/deployments` | Admin | Lists deployments by rollout time, latest first, with optional `serviceKey` and `environmentKey` filters |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}` | Admin | Returns `deployment` and `previousDeploymentId` within the same target |
 

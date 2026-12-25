@@ -42,10 +42,20 @@ The first milestone ends with a successful deployment report committed to Postgr
 
 Verification used PostgreSQL 16.15 in a separate local database. Twelve concurrent submissions produced one deployment and eleven matching replays. The verification database was removed after the API and database restart checks.
 
+## 5. Connect GitHub and the telemetry stack
+
+- [x] Add Java 21 GitHub Actions CI and a reusable workflow to submit deployment reports.
+- [x] Accept authenticated GitHub deployment webhooks and deduplicate successful status deliveries.
+- [x] Add dedicated Prometheus scrape authentication and OpenTelemetry trace export.
+- [x] Supply a local Collector and Prometheus Compose configuration.
+- [ ] Connect a live repository webhook or deployment workflow to a reachable ReleaseLens HTTPS endpoint.
+- [ ] Confirm the telemetry tags of the first monitored application match its release records.
+
+A disposable Compose stack verified signed webhook intake, replay deduplication, secret rotation, and metrics access. Prometheus scraped the API and read an application metric sent through the Collector. The Collector also received API traces.
+
 ## Later milestones
 
-- [ ] Wire a real GitHub Actions rollout to the intake endpoint. Add a native GitHub webhook adapter when a repository integration needs signed, provider-format webhooks.
-- [ ] Query telemetry for one instrumented release. Confirm service, environment, and release tags agree with deployment records. Define minimum traffic and baseline eligibility before implementing regression detection.
+- [ ] Define minimum traffic and baseline eligibility before implementing regression detection.
 - [ ] Run detection and trace analysis in a Python worker once the analysis input and output contracts are stable.
 - [ ] Add the transactional outbox, Kafka, and consumer deduplication when asynchronous processing needs delivery guarantees. Decide how existing deployments enter the pipeline before enabling backfill.
 - [ ] Add commit-range evidence, then investigation and developer feedback. Add separate persistence for those records when their workflows are implemented.

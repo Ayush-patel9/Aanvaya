@@ -10,8 +10,10 @@ The first milestone provides a durable deployment history. A project administrat
 | --- | --- | --- |
 | ReleaseLens core API | Own projects, services, environments, deployment intake, and release history | First milestone, one Java 21 and Spring Boot deployable |
 | PostgreSQL | Persist release metadata and eventually investigation results and evidence references | First milestone |
-| GitHub and deployment provider | Supply the repository, commit, release identity, and rollout timestamp | First milestone accepts a normalized GitHub Actions report |
-| Prometheus and Tempo | Serve metrics and traces collected by the monitored applications | Later integration |
+| GitHub and GitHub Actions | Supply the repository, commit, release identity, and rollout timestamp | Signed deployment webhooks and reusable reporting workflow |
+| OpenTelemetry Collector | Receive OTLP traces and metrics from the API and monitored applications | Local trace logging and Prometheus metrics export |
+| Prometheus | Scrape and retain API and application metrics | Local Compose integration |
+| Tempo | Retain and query traces from monitored applications | Later integration |
 | Analysis worker | Compare pre- and post-release metrics, flag candidate regressions, and rank suspicious trace paths | Later Python service once telemetry and comparison contracts are stable |
 | Change analysis | Resolve commit ranges and collect code-change evidence | Later core module or worker task, depending on its execution requirements |
 | Investigation worker | Assemble structured findings into an evidence-linked explanation | Later service when investigation runs have an independent lifecycle |
@@ -25,15 +27,15 @@ The core API can keep ingestion and release history in separate code modules whi
 ```mermaid
 sequenceDiagram
     participant Admin as Project administrator
-    participant CI as GitHub Actions
+    participant CI as GitHub or Actions
     participant API as ReleaseLens core API
     participant DB as PostgreSQL
     Admin->>API: Register project, service, and environment
     API->>DB: Store catalog and project credential digest
-    CI->>API: Submit successful deployment with project bearer token
+    CI->>API: Submit a signed webhook or authenticated deployment report
     API->>DB: Validate registration and insert deployment
     DB-->>API: Committed deployment or existing matching record
-    API-->>CI: 201 Created or 200 for an exact replay
+    API-->>CI: Acknowledge the committed deployment
     Admin->>API: Read release history
     API->>DB: Load releases and applicable previous deployment
     API-->>Admin: Persisted release metadata
@@ -46,6 +48,8 @@ Deployment time comes from the provider and is stored separately from ingestion 
 ## Access and data ownership
 
 The core API owns its PostgreSQL schema. One configured administrator credential can manage the catalog and read release history in the first milestone. Each project has a separate, rotatable ingestion credential that only writes deployment metadata for that project. PostgreSQL stores a digest of the ingestion credential. The first milestone is intended for local or trusted single-operator use. Public or multi-user operation requires an explicit identity, authorization, and ingress design.
+
+GitHub webhooks authenticate with a project secret and bind to the registered repository identity and mapped service. The API uses a dedicated credential for the Prometheus scrape and stores webhook rotation nonces in PostgreSQL. The [integration guide](INTEGRATIONS.md) describes how to configure each caller.
 
 Prometheus and Tempo own raw telemetry. GitHub owns source history. When the analysis workflow is added, PostgreSQL will store structured findings and references to source evidence. The analysis worker must use matching service, environment, and release identifiers when querying telemetry.
 

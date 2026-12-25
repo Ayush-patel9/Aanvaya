@@ -18,7 +18,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 class DeploymentHistory {
-    private static final String PROVIDER = "github-actions";
+    private static final String GITHUB_ACTIONS = "github-actions";
+    private static final String GITHUB_WEBHOOK = "github-webhook";
 
     private final JdbcClient jdbc;
     private final ProjectCatalog catalog;
@@ -41,6 +42,15 @@ class DeploymentHistory {
         if (!repository.equalsIgnoreCase(report.repository())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Repository does not match the registered project");
         }
+        return persist(projectId, GITHUB_ACTIONS, report);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Registration registerGitHubWebhook(UUID projectId, DeploymentController.DeploymentReport report) {
+        return persist(projectId, GITHUB_WEBHOOK, report);
+    }
+
+    private Registration persist(UUID projectId, String provider, DeploymentController.DeploymentReport report) {
         catalog.requireTarget(projectId, report.serviceKey(), report.environmentKey());
         OffsetDateTime deployedAt = parseDeploymentTime(report.deployedAt());
         String commitSha = report.commitSha().toLowerCase(Locale.ROOT);
@@ -58,7 +68,7 @@ class DeploymentHistory {
                 .param("projectId", projectId)
                 .param("serviceKey", report.serviceKey())
                 .param("environmentKey", report.environmentKey())
-                .param("provider", PROVIDER)
+                .param("provider", provider)
                 .param("externalId", report.externalDeploymentId())
                 .param("version", report.version())
                 .param("commitSha", commitSha)
@@ -79,13 +89,13 @@ class DeploymentHistory {
                 .param("projectId", projectId)
                 .param("serviceKey", report.serviceKey())
                 .param("environmentKey", report.environmentKey())
-                .param("provider", PROVIDER)
+                .param("provider", provider)
                 .param("externalId", report.externalDeploymentId())
                 .query(Deployment.class)
                 .single();
         if (!existing.version().equals(report.version())
                 || !existing.commitSha().equals(commitSha)
-                || !existing.deployedAt().isEqual(deployedAt)) {
+                || (GITHUB_ACTIONS.equals(provider) && !existing.deployedAt().isEqual(deployedAt))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Deployment ID is already registered with different metadata");
         }

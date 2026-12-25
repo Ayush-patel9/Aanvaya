@@ -22,7 +22,18 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
+  tracing:
+    sampling:
+      probability: ${RELEASELENS_TRACE_SAMPLE_RATE:0.1}
+    export:
+      otlp:
+        enabled: ${RELEASELENS_OTLP_ENABLED:false}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${RELEASELENS_OTLP_TRACES_ENDPOINT:http://127.0.0.1:4318/v1/traces}
   endpoint:
     health:
       probes:
@@ -34,3 +45,5 @@ management:
 
 releaselens:
   admin-token: ${RELEASELENS_ADMIN_TOKEN}
+  metrics-token: ${RELEASELENS_METRICS_TOKEN:}
+  github-webhook-key: ${RELEASELENS_GITHUB_WEBHOOK_KEY:}

@@ -1,0 +1,47 @@
+services:
+  api:
+    build:
+      context: ./backend
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-releaselens}
+      POSTGRES_USER: ${POSTGRES_USER:-releaselens}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      RELEASELENS_ADMIN_TOKEN: ${RELEASELENS_ADMIN_TOKEN:?Set RELEASELENS_ADMIN_TOKEN in .env}
+      RELEASELENS_BIND_ADDRESS: 0.0.0.0
+      RELEASELENS_PORT: 8080
+      RELEASELENS_METRICS_TOKEN: ${RELEASELENS_METRICS_TOKEN:?Set RELEASELENS_METRICS_TOKEN in .env}
+      RELEASELENS_GITHUB_WEBHOOK_KEY: ${RELEASELENS_GITHUB_WEBHOOK_KEY:-}
+      RELEASELENS_OTLP_ENABLED: "true"
+      RELEASELENS_OTLP_TRACES_ENDPOINT: http://otel-collector:4318/v1/traces
+      RELEASELENS_TRACE_SAMPLE_RATE: ${RELEASELENS_TRACE_SAMPLE_RATE:-1.0}
+    ports:
+      - "127.0.0.1:${RELEASELENS_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    command: ["--config=/etc/otelcol/releaselens.yaml"]
+    volumes:
+      - ./observability/otel-collector.yaml:/etc/otelcol/releaselens.yaml:ro
+    ports:
+      - "127.0.0.1:${OTLP_HTTP_PORT:-4318}:4318"
+
+  prometheus:
+    image: prom/prometheus:v3.5.1
+    volumes:
+      - ./observability/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    secrets:
+      - metrics_token
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+
+secrets:
+  metrics_token:
+    environment: RELEASELENS_METRICS_TOKEN
+
+volumes:
+  prometheus-data:

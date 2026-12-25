@@ -26,16 +26,22 @@ import org.springframework.web.filter.OncePerRequestFilter;
 class ApiSecurity {
     @Bean
     SecurityFilterChain apiSecurityFilterChain(HttpSecurity http,
-            @Value("${releaselens.admin-token}") String adminToken) throws Exception {
+            @Value("${releaselens.admin-token}") String adminToken,
+            @Value("${releaselens.metrics-token}") String metricsToken) throws Exception {
         byte[] adminDigest = BearerTokens.digest(adminToken);
-        var adminAuthentication = new OncePerRequestFilter() {
+        byte[] metricsDigest = metricsToken.isBlank() ? null : BearerTokens.digest(metricsToken);
+        if (adminToken.equals(metricsToken)) {
+            throw new IllegalArgumentException("Administrator and metrics credentials must be distinct");
+        }
+        var bearerAuthentication = new OncePerRequestFilter() {
             @Override
             protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                     FilterChain chain) throws ServletException, IOException {
-                if (BearerTokens.matches(request.getHeader(HttpHeaders.AUTHORIZATION), adminDigest)) {
-                    var authentication = UsernamePasswordAuthenticationToken.authenticated(
-                            "administrator", null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
-                    SecurityContextHolder.getContext().setAuthentication(authentication);
+                String authorization = request.getHeader(HttpHeaders.AUTHORIZATION);
+                if (BearerTokens.matches(authorization, adminDigest)) {
+                    authenticate("administrator", "ROLE_ADMIN");
+                } else if (metricsDigest != null && BearerTokens.matches(authorization, metricsDigest)) {
+                    authenticate("prometheus", "ROLE_METRICS");
                 }
                 chain.doFilter(request, response);
             }
@@ -53,11 +59,19 @@ class ApiSecurity {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/actuator/prometheus").hasRole("METRICS")
                         .requestMatchers(HttpMethod.POST,
-                                "/api/v1/ingest/projects/{projectId}/deployments").permitAll()
+                                "/api/v1/ingest/projects/{projectId}/deployments",
+                                "/api/v1/ingest/projects/{projectId}/github").permitAll()
                         .requestMatchers("/api/v1/**").hasRole("ADMIN")
                         .anyRequest().denyAll())
-                .addFilterBefore(adminAuthentication, AnonymousAuthenticationFilter.class)
+                .addFilterBefore(bearerAuthentication, AnonymousAuthenticationFilter.class)
                 .build();
+    }
+
+    private static void authenticate(String principal, String role) {
+        var authentication = UsernamePasswordAuthenticationToken.authenticated(
+                principal, null, List.of(new SimpleGrantedAuthority(role)));
+        SecurityContextHolder.getContext().setAuthentication(authentication);
     }
 }

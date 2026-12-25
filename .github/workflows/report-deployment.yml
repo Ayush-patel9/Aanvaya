@@ -1,0 +1,86 @@
+name: Report deployment to ReleaseLens
+
+on:
+  workflow_call:
+    inputs:
+      base_url:
+        description: HTTPS base URL of the ReleaseLens API
+        required: true
+        type: string
+      project_id:
+        description: ReleaseLens project UUID
+        required: true
+        type: string
+      service_key:
+        description: Registered service key
+        required: true
+        type: string
+      environment_key:
+        description: Registered environment key
+        required: true
+        type: string
+      rollout_id:
+        description: Stable deployment ID from the rollout
+        required: true
+        type: string
+      version:
+        description: Deployed release version
+        required: true
+        type: string
+      commit_sha:
+        description: Full commit SHA of the deployed artifact
+        required: true
+        type: string
+      deployed_at:
+        description: ISO-8601 timestamp of the successful rollout
+        required: true
+        type: string
+    secrets:
+      ingestion_token:
+        required: true
+
+permissions: {}
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Submit successful deployment
+        shell: bash
+        env:
+          RELEASELENS_BASE_URL: ${{ inputs.base_url }}
+          PROJECT_ID: ${{ inputs.project_id }}
+          SERVICE_KEY: ${{ inputs.service_key }}
+          ENVIRONMENT_KEY: ${{ inputs.environment_key }}
+          ROLLOUT_ID: ${{ inputs.rollout_id }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          DEPLOYED_COMMIT_SHA: ${{ inputs.commit_sha }}
+          DEPLOYED_AT: ${{ inputs.deployed_at }}
+          INGESTION_TOKEN: ${{ secrets.ingestion_token }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASELENS_BASE_URL" != https://* || ! "$PROJECT_ID" =~ ^[[:xdigit:]-]{36}$ ]]; then
+            echo "Provide an HTTPS ReleaseLens URL and a project UUID." >&2
+            exit 1
+          fi
+          payload=$(jq -n \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg serviceKey "$SERVICE_KEY" \
+            --arg environmentKey "$ENVIRONMENT_KEY" \
+            --arg externalDeploymentId "$ROLLOUT_ID" \
+            --arg version "$RELEASE_VERSION" \
+            --arg commitSha "$DEPLOYED_COMMIT_SHA" \
+            --arg deployedAt "$DEPLOYED_AT" \
+            '{$repository, $serviceKey, $environmentKey, $externalDeploymentId, $version, $commitSha, $deployedAt}')
+
+          status=$(curl --proto '=https' --silent --show-error --output /dev/null \
+            --write-out '%{http_code}' --connect-timeout 5 --max-time 15 --retry 4 --retry-max-time 60 \
+            --header "Authorization: Bearer $INGESTION_TOKEN" \
+            --header 'Content-Type: application/json' \
+            --data "$payload" \
+            "${RELEASELENS_BASE_URL%/}/api/v1/ingest/projects/$PROJECT_ID/deployments")
+          case "$status" in
+            200|201) echo "ReleaseLens recorded the deployment (HTTP $status)." ;;
+            *) echo "ReleaseLens rejected the deployment (HTTP $status)." >&2; exit 1 ;;
+          esac
