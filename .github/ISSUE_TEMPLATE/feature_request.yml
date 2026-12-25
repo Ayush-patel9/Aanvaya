@@ -1,0 +1,18 @@
+name: Feature request
+description: Propose an improvement to ReleaseLens
+labels: [enhancement]
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What should a user be able to do?
+      description: Describe the workflow and where it currently gets stuck.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Describe what would demonstrate that the feature works.
+    validations:
+      required: true

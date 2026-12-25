@@ -1,0 +1,35 @@
+spring:
+  application:
+    name: releaselens-${RELEASELENS_PIPELINE_ROLE}
+  main:
+    web-application-type: none
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:127.0.0.1}:${POSTGRES_PORT:5432}/${POSTGRES_DB:releaselens}
+    username: ${POSTGRES_USER:releaselens}
+    password: ${POSTGRES_PASSWORD}
+    hikari:
+      connection-timeout: 3000
+      maximum-pool-size: 4
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:9092}
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      max-poll-records: 50
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: record
+
+releaselens:
+  pipeline:
+    role: ${RELEASELENS_PIPELINE_ROLE}
+    topic: ${RELEASELENS_DEPLOYMENTS_TOPIC:releaselens.deployments.v1}
+    group: ${RELEASELENS_PIPELINE_GROUP:releaselens-pipeline-v1}
+    poll-delay: ${RELEASELENS_PIPELINE_POLL_DELAY:5s}
+    window-seconds: ${RELEASELENS_OBSERVATION_WINDOW_SECONDS:300}
+    scrape-delay-seconds: ${RELEASELENS_SCRAPE_DELAY_SECONDS:30}
+    prometheus-url: ${RELEASELENS_PROMETHEUS_URL:http://127.0.0.1:9090}
+    request-counter: ${RELEASELENS_REQUEST_COUNTER:http_server_request_duration_seconds_count}
+    github-api-url: ${RELEASELENS_GITHUB_API_URL:https://api.github.com}
+    github-token: ${RELEASELENS_GITHUB_READ_TOKEN:}

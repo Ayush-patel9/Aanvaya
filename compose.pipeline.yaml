@@ -1,0 +1,71 @@
+x-worker: &worker
+  build:
+    context: ./pipeline
+  depends_on:
+    api:
+      condition: service_healthy
+    postgres:
+      condition: service_healthy
+
+x-worker-environment: &worker-environment
+  POSTGRES_HOST: postgres
+  POSTGRES_DB: ${POSTGRES_DB:-releaselens}
+  POSTGRES_USER: ${POSTGRES_USER:-releaselens}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+  RELEASELENS_DEPLOYMENTS_TOPIC: ${RELEASELENS_DEPLOYMENTS_TOPIC:-releaselens.deployments.v1}
+  RELEASELENS_PIPELINE_POLL_DELAY: ${RELEASELENS_PIPELINE_POLL_DELAY:-5s}
+
+services:
+  api:
+    environment:
+      RELEASELENS_KAFKA_ENABLED: "true"
+      RELEASELENS_INVESTIGATION_CACHE_ENABLED: "true"
+      REDIS_HOST: redis
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 15s
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  telemetry-worker:
+    <<: *worker
+    depends_on:
+      api:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      prometheus:
+        condition: service_started
+    environment:
+      <<: *worker-environment
+      RELEASELENS_PIPELINE_ROLE: telemetry
+      RELEASELENS_PROMETHEUS_URL: http://prometheus:9090
+      RELEASELENS_OBSERVATION_WINDOW_SECONDS: ${RELEASELENS_OBSERVATION_WINDOW_SECONDS:-300}
+      RELEASELENS_SCRAPE_DELAY_SECONDS: ${RELEASELENS_SCRAPE_DELAY_SECONDS:-30}
+      RELEASELENS_REQUEST_COUNTER: ${RELEASELENS_REQUEST_COUNTER:-http_server_request_duration_seconds_count}
+
+  changes-worker:
+    <<: *worker
+    environment:
+      <<: *worker-environment
+      RELEASELENS_PIPELINE_ROLE: changes
+      RELEASELENS_GITHUB_READ_TOKEN: ${RELEASELENS_GITHUB_READ_TOKEN:-}
+
+  investigation-worker:
+    <<: *worker
+    environment:
+      <<: *worker-environment
+      RELEASELENS_PIPELINE_ROLE: investigation

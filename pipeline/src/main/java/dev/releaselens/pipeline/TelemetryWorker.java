@@ -1,0 +1,94 @@
+package dev.releaselens.pipeline;
+
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+@Component
+@ConditionalOnProperty(name = "releaselens.pipeline.role", havingValue = "telemetry")
+class TelemetryWorker {
+    private final EvidenceJobs jobs;
+    private final EvidenceHttp http;
+    private final String prometheus;
+    private final String counter;
+
+    TelemetryWorker(EvidenceJobs jobs, EvidenceHttp http,
+            @Value("${releaselens.pipeline.prometheus-url}") String prometheus,
+            @Value("${releaselens.pipeline.request-counter}") String counter) {
+        if (!counter.matches("[a-zA-Z_:][a-zA-Z0-9_:]*")) {
+            throw new IllegalArgumentException("Request counter must be a Prometheus metric name");
+        }
+        this.jobs = jobs;
+        this.http = http;
+        this.prometheus = prometheus.replaceFirst("/+$", "");
+        this.counter = counter;
+    }
+
+    record Window(String version, OffsetDateTime endsAt, Double requestCount, Double serverErrorCount,
+            Double serverErrorRate) {
+        boolean hasTraffic() {
+            return requestCount != null && requestCount > 0;
+        }
+    }
+
+    @Scheduled(fixedDelayString = "${releaselens.pipeline.poll-delay}")
+    void process() {
+        jobs.process("telemetry", this::collect);
+    }
+
+    private Map<String, Object> collect(EvidenceJobs.Job job) {
+        if (job.baselineVersion() == null) {
+            return Map.of("status", "NO_BASELINE");
+        }
+        Window before = query(job, job.baselineVersion(), job.deployedAt());
+        Window after = query(job, job.version(), job.deployedAt().plusSeconds(job.windowSeconds()));
+        return Map.of("status", before.hasTraffic() && after.hasTraffic() ? "COLLECTED" : "INSUFFICIENT_DATA",
+                "windowSeconds", job.windowSeconds(), "metric", counter, "before", before, "after", after);
+    }
+
+    private Window query(EvidenceJobs.Job job, String version, OffsetDateTime end) {
+        String expression = """
+                sum by (http_response_status_code) (increase(%s{
+                    releaselens_project_id=%s, service_name=%s, deployment_environment_name=%s,
+                    service_version=%s, http_response_status_code=~"[1-5][0-9][0-9]"
+                }[%ds]))
+                """.formatted(counter, label(job.projectId().toString()), label(job.serviceKey()),
+                label(job.environmentKey()), label(version), job.windowSeconds()).strip();
+        URI uri = URI.create(prometheus + "/api/v1/query?query=" + encode(expression) + "&time=" + encode(end.toString()));
+        var response = http.get(uri, "");
+        var results = response.path("data").path("result");
+        if (!"success".equals(response.path("status").asString("")) || !results.isArray()) {
+            throw new EvidenceHttp.Unavailable("Prometheus returned an invalid query result");
+        }
+        if (results.isEmpty()) {
+            return new Window(version, end, null, null, null);
+        }
+        double requests = 0;
+        double errors = 0;
+        for (var sample : results) {
+            double estimate = sample.path("value").path(1).asDouble(Double.NaN);
+            if (!Double.isFinite(estimate) || estimate < 0) {
+                throw new EvidenceHttp.Unavailable("Prometheus returned an invalid counter estimate");
+            }
+            requests += estimate;
+            if (sample.path("metric").path("http_response_status_code").asString("").startsWith("5")) {
+                errors += estimate;
+            }
+        }
+        return new Window(version, end, requests, errors, requests > 0 ? errors / requests : null);
+    }
+
+    private static String label(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+}

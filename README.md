@@ -6,6 +6,10 @@ The [integration guide](docs/INTEGRATIONS.md) covers GitHub webhooks, the reusab
 
 The [Kafka guide](docs/KAFKA.md) describes the deployment event contract, the transactional outbox, and how to enable the local broker and publisher.
 
+The [backend pipeline guide](docs/PIPELINE.md) covers the Java evidence workers, Redis, and the investigation API.
+
+See the [contributing guide](CONTRIBUTING.md) for local checks and the pull request workflow.
+
 ## Run locally
 
 Use Java 21 or later, Maven, and PostgreSQL 16. Run the commands from the repository root. The first command creates credentials when `.env` is absent.
@@ -89,6 +93,7 @@ Use `Authorization: Bearer <token>` and send JSON for requests with a body. The 
 | `POST /api/v1/ingest/projects/{projectId}/github` | GitHub signature | Records a successful GitHub deployment status |
 | `GET /api/v1/projects/{projectId}/deployments` | Admin | Lists deployments by rollout time, latest first, with optional `serviceKey` and `environmentKey` filters |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}` | Admin | Returns `deployment` and `previousDeploymentId` within the same target |
+| `GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation` | Admin | Returns investigation evidence or its processing status |
 
 List endpoints accept `limit` from 1 to 100 and a nonnegative `offset`. Defaults are 50 and 0. Key fields accept lowercase letters, digits, and hyphens separating segments. A repository uses GitHub's `owner/name` format.
 

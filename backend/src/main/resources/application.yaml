@@ -7,6 +7,12 @@ spring:
     password: ${POSTGRES_PASSWORD}
     hikari:
       connection-timeout: 3000
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      connect-timeout: 500ms
+      timeout: 500ms
   jackson:
     deserialization:
       fail-on-unknown-properties: true
@@ -58,6 +64,7 @@ releaselens:
   admin-token: ${RELEASELENS_ADMIN_TOKEN}
   metrics-token: ${RELEASELENS_METRICS_TOKEN:}
   github-webhook-key: ${RELEASELENS_GITHUB_WEBHOOK_KEY:}
+  investigation-cache-enabled: ${RELEASELENS_INVESTIGATION_CACHE_ENABLED:false}
   kafka:
     enabled: ${RELEASELENS_KAFKA_ENABLED:false}
     deployments-topic: ${RELEASELENS_DEPLOYMENTS_TOPIC:releaselens.deployments.v1}

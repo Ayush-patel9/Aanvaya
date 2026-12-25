@@ -12,6 +12,12 @@ exporters:
     verbosity: basic
   prometheus:
     endpoint: 0.0.0.0:9464
+    resource_constant_labels:
+      included:
+        - releaselens.project.id
+        - service.name
+        - service.version
+        - deployment.environment.name
 
 service:
   pipelines:

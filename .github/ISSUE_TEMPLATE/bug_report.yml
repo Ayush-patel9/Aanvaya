@@ -1,0 +1,28 @@
+name: Bug report
+description: Report incorrect behavior in ReleaseLens
+labels: [bug]
+body:
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened?
+      description: Describe what you observed and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the relevant API route, deployment flow, or Compose command.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ReleaseLens version or commit
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Remove tokens, credentials, and private data before sharing logs.
+      render: shell

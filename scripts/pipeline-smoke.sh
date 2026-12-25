@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+umask 077
+scratch=$(mktemp -d)
+config="$scratch/stack.env"
+
+export RELEASELENS_SMOKE_PROJECT="releaselens-smoke-$(openssl rand -hex 4)"
+export RELEASELENS_SMOKE_ADMIN_TOKEN="$(openssl rand -hex 32)"
+export RELEASELENS_SMOKE_API_PORT="${SMOKE_API_PORT:-18086}"
+export RELEASELENS_SMOKE_PROMETHEUS_PORT="${SMOKE_PROMETHEUS_PORT:-19097}"
+export RELEASELENS_SMOKE_ENV="$config"
+
+cat > "$config" <<EOF
+POSTGRES_DB=releaselens
+POSTGRES_USER=releaselens
+POSTGRES_PASSWORD=$(openssl rand -hex 32)
+POSTGRES_PORT=${SMOKE_POSTGRES_PORT:-55437}
+KAFKA_HOST_PORT=${SMOKE_KAFKA_PORT:-19096}
+RELEASELENS_PORT=$RELEASELENS_SMOKE_API_PORT
+PROMETHEUS_PORT=$RELEASELENS_SMOKE_PROMETHEUS_PORT
+OTLP_HTTP_PORT=${SMOKE_OTLP_PORT:-14321}
+SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+RELEASELENS_ADMIN_TOKEN=$RELEASELENS_SMOKE_ADMIN_TOKEN
+RELEASELENS_METRICS_TOKEN=$(openssl rand -hex 32)
+RELEASELENS_GITHUB_READ_TOKEN=
+RELEASELENS_PIPELINE_POLL_DELAY=1s
+EOF
+set -a
+source "$config"
+set +a
+
+stack() {
+    docker compose --project-name "$RELEASELENS_SMOKE_PROJECT" --env-file "$config" \
+        -f compose.yaml -f compose.observability.yaml -f compose.kafka.yaml -f compose.pipeline.yaml "$@"
+}
+
+cleanup() {
+    result=$?
+    if (( result != 0 )); then
+        stack ps -a >&2 || true
+        stack logs --no-color --tail=35 >&2 || true
+    fi
+    stack down --volumes || result=1
+    rm -- "$config"
+    rmdir -- "$scratch"
+    exit "$result"
+}
+trap cleanup EXIT
+
+stack config --quiet
+stack up -d --build
+python3 scripts/verify-pipeline.py

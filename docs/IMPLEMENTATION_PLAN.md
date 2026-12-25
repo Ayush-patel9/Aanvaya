@@ -48,7 +48,7 @@ Verification used PostgreSQL 16.15 in a separate local database. Twelve concurre
 - [x] Accept authenticated GitHub deployment webhooks and deduplicate successful status deliveries.
 - [x] Add dedicated Prometheus scrape authentication and OpenTelemetry trace export.
 - [x] Supply a local Collector and Prometheus Compose configuration.
-- [ ] Connect a live repository webhook or deployment workflow to a reachable ReleaseLens HTTPS endpoint.
+- [ ] Connect a live repository webhook or deployment workflow to a reachable ReleaseLens HTTPS endpoint. [Issue #1](https://github.com/Ayush-patel9/Aanvaya/issues/1)
 - [ ] Confirm the telemetry tags of the first monitored application match its release records.
 
 A disposable Compose stack verified signed webhook intake, replay deduplication, secret rotation, and metrics access. Prometheus scraped the API and read an application metric sent through the Collector. The Collector also received API traces.
@@ -62,10 +62,20 @@ A disposable Compose stack verified signed webhook intake, replay deduplication,
 
 Verification used a disposable PostgreSQL and Kafka stack. The API accepted a deployment during a broker outage and a replay left one outbox entry. After the broker restarted, the publisher delivered the event and PostgreSQL recorded the acknowledgement.
 
+## 7. Run the Java investigation pipeline
+
+- [x] Consume deployment events and persist one investigation run per deployment.
+- [x] Collect Prometheus observations and GitHub commit comparisons in separate worker processes.
+- [x] Assemble terminal evidence into a report and expose its status through the API.
+- [x] Cache completed responses in Redis with a PostgreSQL fallback.
+
+A disposable Compose stack processed two releases through Kafka. The first produced a partial report because it had no baseline. The second combined Prometheus observations with a GitHub commit comparison. The API served the same report from PostgreSQL after Redis stopped.
+
 ## Later milestones
 
 - [ ] Define minimum traffic and baseline eligibility before implementing regression detection.
-- [ ] Run detection and trace analysis in a Python worker once the analysis input and output contracts are stable.
-- [ ] Deduplicate Kafka events in the analysis consumer and decide how earlier deployments enter the pipeline.
-- [ ] Add commit-range evidence, then investigation and developer feedback. Add separate persistence for those records when their workflows are implemented.
-- [ ] Define operator identities, project roles, TLS termination, backup/restore, and production ingress limits before an external rollout.
+- [ ] Add Tempo trace evidence. [Issue #2](https://github.com/Ayush-patel9/Aanvaya/issues/2)
+- [ ] Add developer feedback to the evidence workflow.
+- [ ] Backfill deployments recorded before the outbox migration. [Issue #3](https://github.com/Ayush-patel9/Aanvaya/issues/3)
+- [ ] Define operator identities and project roles. [Issue #4](https://github.com/Ayush-patel9/Aanvaya/issues/4)
+- [ ] Define TLS termination, backup/restore, and production ingress limits before an external rollout.

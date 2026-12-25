@@ -9,18 +9,19 @@ The first milestone provides a durable deployment history. A project administrat
 | Component | Responsibility | Delivery |
 | --- | --- | --- |
 | ReleaseLens core API | Own projects, services, environments, deployment intake, and release history | First milestone, one Java 21 and Spring Boot deployable |
-| PostgreSQL | Persist release metadata and eventually investigation results and evidence references | First milestone |
+| PostgreSQL | Persist releases, pending work, evidence, and investigations | Shared local database |
+| Redis | Cache finished investigation responses | Optional read cache in the pipeline stack |
 | GitHub and GitHub Actions | Supply the repository, commit, release identity, and rollout timestamp | Signed deployment webhooks and reusable reporting workflow |
 | OpenTelemetry Collector | Receive OTLP traces and metrics from the API and monitored applications | Local trace logging and Prometheus metrics export |
 | Prometheus | Scrape and retain API and application metrics | Local Compose integration |
 | Tempo | Retain and query traces from monitored applications | Later integration |
-| Analysis worker | Compare pre- and post-release metrics, flag candidate regressions, and rank suspicious trace paths | Later Python service once telemetry and comparison contracts are stable |
-| Change analysis | Resolve commit ranges and collect code-change evidence | Later core module or worker task, depending on its execution requirements |
-| Investigation worker | Assemble structured findings into an evidence-linked explanation | Later service when investigation runs have an independent lifecycle |
+| Telemetry worker | Consume deployments, schedule evidence jobs, and compare HTTP request and 5xx counts in Prometheus | Spring Boot worker |
+| Changes worker | Compare baseline and deployment commits in GitHub and store changed files and a source link | Spring Boot worker |
+| Investigation worker | Assemble terminal evidence into a persisted report | Spring Boot worker |
 | Kafka | Deliver versioned deployment events to asynchronous consumers | Opt-in local broker and transactional outbox publisher |
 | Developer interface | Display releases, comparisons, investigations, and confirmation feedback | Later client of the core API |
 
-The core API can keep ingestion and release history in separate code modules while sharing a deployment transaction. Split ingestion into a deployable when its traffic, availability, or access requirements need independent operation. Start trace and regression analysis in one worker and split them only if they need different scaling or ownership. Add Redis if a specific cache or short-lived coordination need emerges.
+The core API owns ingestion and release history. The three workers run independently and coordinate through persisted jobs. The telemetry worker acknowledges Kafka events after PostgreSQL creates the pipeline run and its jobs. The API serves finished investigations through a cache with a PostgreSQL fallback. See the [Java pipeline guide](PIPELINE.md).
 
 ## Deployment flow
 
@@ -57,12 +58,12 @@ The core API owns its PostgreSQL schema. One configured administrator credential
 
 GitHub webhooks authenticate with a project secret and bind to the registered repository identity and mapped service. The API uses a dedicated credential for the Prometheus scrape and stores webhook rotation nonces in PostgreSQL. The [integration guide](INTEGRATIONS.md) describes how to configure each caller.
 
-Prometheus and Tempo own raw telemetry. GitHub owns source history. When the analysis workflow is added, PostgreSQL will store structured findings and references to source evidence. The analysis worker must use matching service, environment, and release identifiers when querying telemetry.
+Prometheus and Tempo own raw telemetry. GitHub owns source history. PostgreSQL stores structured evidence and references to source data. Metrics queries match the monitored project, service, environment, and release.
 
 ## Follow-on workflow
 
-Once a release is recorded, a later analysis worker can compare a valid pre-release baseline with a sufficient post-release window. A detected change becomes a candidate regression linked to the deployment. Trace analysis and commit comparison then generate hypotheses. An investigation report should cite the evidence that supports or contradicts each hypothesis. Developers confirm or reject leads through the product.
+The current pipeline reports observed request counts, server error rates, and commit changes. Future analysis can use those reports to classify candidate regressions, inspect traces, and rank hypotheses that developers can confirm or reject.
 
-The Kafka publisher delivers new deployments from the transactional outbox. Future analysis workers can consume the deployment topic and deduplicate by event ID. See the [Kafka event contract and local setup](KAFKA.md).
+The Kafka publisher delivers new deployments from the transactional outbox. The telemetry worker deduplicates by the deployment UUID in PostgreSQL. See the [Kafka event contract and local setup](KAFKA.md).
 
 The design follows sections 3, 5, 8, and 10 of the [ReleaseLens project blueprint](../ReleaseLens%20Aesthetic%20Complete%20Blueprint.pdf).
