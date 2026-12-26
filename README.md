@@ -126,3 +126,9 @@ The first submission returns `201` with a `Location` header. A matching retry re
 The intake endpoint accepts the JSON contract above. A GitHub-hosted runner would need a reachable HTTPS endpoint. For local development, use the loopback API from the same machine.
 
 hi everyone
+
+## Release console
+
+Open [localhost:8080](http://localhost:8080) after starting the API, or use the configured `RELEASELENS_PORT`. Select **Connect API** and enter the same administrator token used for the project endpoints. The console serves its assets and calls the API on the same origin. It keeps the token in memory until disconnect or reload.
+
+The console opens in a labeled sample workspace for preview. Connecting replaces sample data with the selected project's deployments, investigation evidence, trace dependencies, and evaluation totals. Use `⌘ K` or `Ctrl K` to find a screen or release. The [pipeline guide](docs/PIPELINE.md) covers the data collected by each worker.

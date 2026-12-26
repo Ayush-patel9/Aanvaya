@@ -58,6 +58,7 @@ class ApiSecurity {
                 .authorizeHttpRequests(requests -> requests
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET,
+                                "/", "/console", "/console/**",
                                 "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/prometheus").hasRole("METRICS")
                         .requestMatchers(HttpMethod.POST,

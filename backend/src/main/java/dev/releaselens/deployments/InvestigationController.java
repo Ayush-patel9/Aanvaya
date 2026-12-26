@@ -1,6 +1,7 @@
 package dev.releaselens.deployments;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -36,6 +37,26 @@ class InvestigationController {
     }
 
     record InvestigationRow(boolean queued, String report) {}
+
+    record InvestigationSummary(UUID deploymentId, String status, String regressionStatus,
+            int candidateCount, String dependencyStatus) {}
+
+    @GetMapping("/api/v1/projects/{projectId}/investigations")
+    List<InvestigationSummary> recent(@PathVariable UUID projectId) {
+        return jdbc.sql("""
+                SELECT d.id AS deployment_id,
+                       COALESCE(i.report->>'status',
+                           CASE WHEN o.deployment_id IS NULL THEN 'NOT_QUEUED' ELSE 'PENDING' END) AS status,
+                       i.report #>> '{regression,status}' AS regression_status,
+                       COALESCE(jsonb_array_length(i.report #> '{rootCauseAnalysis,candidates}'), 0) AS candidate_count,
+                       i.report #>> '{dependencyGraph,status}' AS dependency_status
+                FROM deployments d
+                LEFT JOIN deployment_outbox o ON o.deployment_id = d.id
+                LEFT JOIN investigations i ON i.deployment_id = d.id
+                WHERE d.project_id = :project
+                ORDER BY d.deployed_at DESC, d.id DESC LIMIT 100
+                """).param("project", projectId).query(InvestigationSummary.class).list();
+    }
 
     @GetMapping("/api/v1/projects/{projectId}/deployments/{deploymentId}/investigation")
     ResponseEntity<?> get(@PathVariable UUID projectId, @PathVariable UUID deploymentId) {

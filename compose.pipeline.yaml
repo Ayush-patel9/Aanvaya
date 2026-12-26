@@ -14,11 +14,16 @@ x-worker-environment: &worker-environment
   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
   SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
   RELEASELENS_DEPLOYMENTS_TOPIC: ${RELEASELENS_DEPLOYMENTS_TOPIC:-releaselens.deployments.v1}
+  JAVA_TOOL_OPTIONS: ${RELEASELENS_WORKER_JAVA_OPTIONS:-}
   RELEASELENS_PIPELINE_POLL_DELAY: ${RELEASELENS_PIPELINE_POLL_DELAY:-5s}
 
 services:
   api:
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
     environment:
+      JAVA_TOOL_OPTIONS: ${RELEASELENS_API_JAVA_OPTIONS:-}
       RELEASELENS_KAFKA_ENABLED: "true"
       RELEASELENS_INVESTIGATION_CACHE_ENABLED: "true"
       REDIS_HOST: redis

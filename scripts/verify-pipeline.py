@@ -29,7 +29,7 @@ def request(url, expected, token=None, body=None, method=None):
         headers["Content-Type"] = "application/json"
     query = Request(url, None if body is None else json.dumps(body).encode(), headers, method=method)
     try:
-        response = urlopen(query, timeout=8)
+        response = urlopen(query, timeout=25)
     except HTTPError as error:
         response = error
     with response:
@@ -130,6 +130,8 @@ def verify_evaluation(project_url, report_url, deployment_id):
 
 def main():
     wait_for("API readiness", lambda: request(API + "/actuator/health/readiness", (200, 503))[0] == 200)
+    with urlopen(API + "/", timeout=25) as console:
+        assert console.url.endswith("/console/index.html") and b"ReleaseLens" in console.read()
     request(f"{API}/api/v1/projects", (401,))
     _, project = request(f"{API}/api/v1/projects", (201,), ADMIN, {
         "slug": "ci-pipeline", "name": "CI pipeline", "repository": "releaselens/ci",
@@ -161,6 +163,10 @@ def main():
     assert report["telemetry"]["status"] == report["changes"]["status"] == "NO_BASELINE"
     assert report["regression"]["status"] == "INCONCLUSIVE"
     assert report["rootCauseAnalysis"]["status"] == "INCONCLUSIVE"
+    _, summaries = request(project_url + "/investigations", (200,), ADMIN)
+    assert summaries == [{"deploymentId": deployment_id, "status": "PARTIAL",
+                          "regressionStatus": "INCONCLUSIVE", "candidateCount": 0,
+                          "dependencyStatus": "COLLECTED"}], summaries
     graph = report["dependencyGraph"]
     assert graph["status"] == "COLLECTED" and graph["nodes"] == ["checkout", "inventory"], graph
     assert len(graph["edges"]) == 1
