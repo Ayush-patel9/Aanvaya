@@ -60,11 +60,13 @@ Set the metrics token in `.env` and start the stack from the repository root.
 docker compose -f compose.yaml -f compose.observability.yaml up -d --build
 ```
 
-The stack runs PostgreSQL, the API, the OpenTelemetry Collector, and Prometheus. The API, OTLP HTTP receiver, and Prometheus bind to loopback on ports 8080, 4318, and 9090 by default. Set `RELEASELENS_PORT`, `OTLP_HTTP_PORT`, `PROMETHEUS_PORT`, or `POSTGRES_PORT` if a port is occupied. Compose stores its PostgreSQL and Prometheus data in named volumes.
+The stack runs PostgreSQL, the API, the OpenTelemetry Collector, Tempo, Prometheus, and Grafana. The API, OTLP HTTP receiver, and Prometheus bind to loopback on ports 8080, 4318, and 9090 by default. Set `RELEASELENS_PORT`, `OTLP_HTTP_PORT`, `PROMETHEUS_PORT`, or `POSTGRES_PORT` if a port is occupied. Compose stores its PostgreSQL, Tempo, and Prometheus data in named volumes.
 
 - Prometheus scrapes authenticated API metrics and metrics exported by the Collector. Open [Prometheus targets](http://127.0.0.1:9090/targets) and query `up{job="releaselens-api"}` or `http_server_requests_seconds_count`.
-- The API exports sampled traces using OTLP over HTTP. The local stack prints a trace summary in Collector logs. Run `docker compose -f compose.yaml -f compose.observability.yaml logs otel-collector` after making an API request. The Collector configuration can be extended with a trace storage exporter.
-- Monitored local applications can send OTLP metrics and traces with `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` and `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. Set their service name, version, and deployment environment so telemetry can be tied to releases later.
+- The API exports sampled traces using OTLP over HTTP. The Collector forwards traces to Tempo on the Compose network.
+- Monitored local applications can send OTLP metrics and traces with `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` and `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. Set their ReleaseLens project ID, service name, version, and deployment environment so telemetry can be tied to releases later.
+
+Grafana runs at [localhost:3000](http://localhost:3000) with Tempo and Prometheus already provisioned. Set `GRAFANA_PORT` to change the port and `GRAFANA_ADMIN_PASSWORD` before the first start to set the initial password for `admin`. The local default is `admin`. Open Explore, choose **ReleaseLens Tempo**, and search by a trace ID from the investigation. [Tempo data source provisioning](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/provision/)
 
 For a native API process, set `RELEASELENS_METRICS_TOKEN` before starting it. To send its traces to an existing OTLP receiver, set `RELEASELENS_OTLP_ENABLED=true` and `RELEASELENS_OTLP_TRACES_ENDPOINT` to the full HTTP traces URL, including `/v1/traces`. The native default sampling rate is 10 percent. The local Compose stack samples every request by default.
 

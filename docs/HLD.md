@@ -12,18 +12,21 @@ The first milestone provides a durable deployment history. A project administrat
 | PostgreSQL | Persist releases, pending work, evidence, and investigations | Shared local database |
 | Redis | Cache finished investigation responses | Optional read cache in the pipeline stack |
 | GitHub and GitHub Actions | Supply the repository, commit, release identity, and rollout timestamp | Signed deployment webhooks and reusable reporting workflow |
-| OpenTelemetry Collector | Receive OTLP traces and metrics from the API and monitored applications | Local trace logging and Prometheus metrics export |
+| OpenTelemetry Collector | Receive OTLP traces and metrics from the API and monitored applications | Tempo trace export and Prometheus metrics export |
 | Prometheus | Scrape and retain API and application metrics | Local Compose integration |
-| Tempo | Retain and query traces from monitored applications | Next evidence integration |
+| Grafana | Inspect traces and Prometheus metrics in Explore | Provisioned local Compose service |
+| Tempo | Retain and query traces from monitored applications | Local Compose integration |
 | Telemetry worker | Consume deployments, schedule evidence jobs, and compare HTTP request and 5xx counts in Prometheus | Spring Boot worker |
 | Changes worker | Compare baseline and deployment commits in GitHub and store changed files and a source link | Spring Boot worker |
 | Investigation worker | Assemble terminal evidence into a persisted report | Spring Boot worker |
 | Regression worker | Classify configured before/after 5xx-rate changes when traffic is sufficient | Spring Boot worker |
+| RCA worker | Rank operations with increased sampled error or slow spans after a detected regression | Spring Boot worker |
+| Dependency worker | Materialize observed service calls from Tempo traces into each investigation | Spring Boot worker |
 | Knowledge worker | Index reports for lexical retrieval and materialize deployment relationships | Spring Boot worker |
 | Kafka | Deliver versioned deployment events to asynchronous consumers | Opt-in local broker and transactional outbox publisher |
 | Developer interface | Display releases, comparisons, investigations, and confirmation feedback | Later client of the core API |
 
-The core API owns ingestion and release history. The three workers run independently and coordinate through persisted jobs. The telemetry worker acknowledges Kafka events after PostgreSQL creates the pipeline run and its jobs. The API serves finished investigations through a cache with a PostgreSQL fallback. See the [Java pipeline guide](PIPELINE.md).
+The core API owns ingestion and release history. The workers run independently and coordinate through persisted jobs. The telemetry worker acknowledges Kafka events after PostgreSQL creates the pipeline run and its jobs. The API serves finished investigations through a cache with a PostgreSQL fallback. See the [Java pipeline guide](PIPELINE.md).
 
 ## Deployment flow
 
@@ -64,7 +67,7 @@ Prometheus and Tempo own raw telemetry. GitHub owns source history. PostgreSQL s
 
 ## Follow-on workflow
 
-The current pipeline reports observed request counts, server error rates, commit changes, and a threshold-based regression result. PostgreSQL full-text search and a project-scoped deployment graph provide the first knowledge retrieval layer. Tempo trace evidence, semantic embeddings, and trace-backed cause ranking remain planned.
+The current pipeline reports observed request counts, server error rates, commit changes, and a threshold-based regression result. PostgreSQL full-text search and a project-scoped deployment graph provide the first knowledge retrieval layer. The RCA worker links ranked hypotheses to sampled Tempo traces. Semantic embeddings remain planned.
 
 The Kafka publisher delivers new deployments from the transactional outbox. The telemetry worker deduplicates by the deployment UUID in PostgreSQL. See the [Kafka event contract and local setup](KAFKA.md).
 

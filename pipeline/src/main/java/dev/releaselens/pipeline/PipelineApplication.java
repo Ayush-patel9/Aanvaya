@@ -20,8 +20,8 @@ public class PipelineApplication {
     @Bean
     DefaultErrorHandler pipelineKafkaErrors(Environment environment) {
         String role = environment.getRequiredProperty("releaselens.pipeline.role");
-        if (!Set.of("telemetry", "changes", "regression", "investigation", "knowledge").contains(role)) {
-            throw new IllegalArgumentException("Pipeline role must be telemetry, changes, regression, investigation, or knowledge");
+        if (!Set.of("telemetry", "changes", "regression", "rca", "dependencies", "investigation", "knowledge").contains(role)) {
+            throw new IllegalArgumentException("Pipeline role must be telemetry, changes, regression, rca, dependencies, investigation, or knowledge");
         }
         return new DefaultErrorHandler(new FixedBackOff(5_000, FixedBackOff.UNLIMITED_ATTEMPTS));
     }

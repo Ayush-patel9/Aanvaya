@@ -16,6 +16,11 @@ flowchart LR
     Changes -->|Save changes evidence| PG
     PG -->|Telemetry evidence| Regression[Regression worker]
     Regression -->|Threshold result| PG
+    PG -->|Detected regression| RCA[RCA worker]
+    Tempo[(Tempo)] -->|Matching spans| RCA
+    RCA -->|Save hypotheses| PG
+    Tempo -->|Deployment traces| Dependencies[Dependency worker]
+    Dependencies -->|Save observed service calls| PG
     PG -->|Read terminal evidence| Investigation[Investigation worker]
     Investigation -->|Save report| PG
     PG -->|Completed report| Knowledge[Knowledge worker]
@@ -30,7 +35,9 @@ flowchart LR
 | `telemetry-worker` | Consumes deployment events, creates the investigation run and evidence jobs, and queries Prometheus after the observation window. |
 | `changes-worker` | Uses the baseline and deployment commit SHAs to fetch GitHub's commit comparison. Stores commit counts, up to 50 changed files, and a link to the full comparison. |
 | `regression-worker` | Evaluates 5xx rates and p95 latency against configurable thresholds after telemetry finishes. Returns `INCONCLUSIVE` when baseline or traffic is inadequate. |
-| `investigation-worker` | Assembles telemetry, change, and regression evidence after all jobs finish. |
+| `rca-worker` | Compares sampled error and slow spans in Tempo and ranks operations for review. |
+| `dependency-worker` | Builds a directed graph from matched client and server spans in sampled deployment traces. |
+| `investigation-worker` | Assembles telemetry, changes, regression, root cause, and dependency evidence after all jobs finish. |
 | `knowledge-worker` | Persists searchable investigation documents and deployment, service, environment, and commit graph facts. |
 
 The workers run separately from the same Java 21 artifact. Each process enables its own role. PostgreSQL stores jobs, evidence, reports, retrieval documents, and graph relations. Redis caches final API responses for five minutes. The API can read PostgreSQL if Redis is empty or unavailable.
@@ -86,3 +93,19 @@ The worker reads the Prometheus counter `http_server_request_duration_seconds_co
 | `service.version` | Version in the deployment record, or the commit SHA for native GitHub webhooks |
 
 The Collector promotes resource attributes into Prometheus labels. The worker compares estimated request counts and server error rates from adjacent windows for the baseline and new versions. The window defaults to 300 seconds per side with a 30 second scrape delay. These can be configured with `RELEASELENS_OBSERVATION_WINDOW_SECONDS` and `RELEASELENS_SCRAPE_DELAY_SECONDS`. Reports provide evidence for investigation. For p95, export classic histogram buckets for the same HTTP requests and labels. Set `RELEASELENS_LATENCY_BUCKET` to override `http_server_request_duration_seconds_bucket`. [Prometheus histogram quantiles](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile) [Prometheus HTTP query API](https://prometheus.io/docs/prometheus/latest/querying/api/)
+
+## Root cause analysis
+
+The Collector sends OTLP traces to Tempo. Use the same project, service, environment, and version resource attributes on traces and metrics. Tempo keeps local traces for 72 hours.
+
+The RCA worker waits for the regression result. For a 5xx regression it searches matched spans marked with OpenTelemetry error status. For a latency regression it searches matched spans at least `RELEASELENS_RCA_SLOW_SPAN_MILLIS` long (500 ms by default). It ranks operations by the increase in sampled matching trace counts and includes up to five release trace IDs per hypothesis. The search limits each window and signal to 50 traces and ten matched spans per trace, so these counts describe the returned sample. Review the trace IDs alongside the GitHub changes stored in the same investigation. [Tempo search API](https://grafana.com/docs/tempo/latest/api_docs/#search)
+
+The investigation's `rootCauseAnalysis` field returns `HYPOTHESES_FOUND`, `INSUFFICIENT_TRACE_EVIDENCE`, `NOT_APPLICABLE`, `INCONCLUSIVE`, or `UNAVAILABLE`. Trace service failures use the pipeline's normal evidence retries. Existing completed investigations retain their original reports.
+
+## Service dependencies and RCA evaluation
+
+The investigation's `dependencyGraph` shows directed service calls observed in up to 20 Tempo traces during the release window. An edge requires a client span and its direct server child across two services. Both services must tag their spans with the same project and environment. Each edge includes observed calls, distinct trace counts, and example trace IDs. The graph reflects the sampled calls for one deployment window. The Tempo lookup allows for traces that began earlier or arrived late, and the worker checks each span timestamp against the exact window.
+
+To review a ranked RCA candidate, send `PUT /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation/evaluation/{rank}` with the administrator bearer token. The rank starts at 1 and refers to the candidate's position in `rootCauseAnalysis.candidates`. The JSON body accepts a `verdict` of `CONFIRMED`, `REJECTED`, or `UNSURE` and an optional `note`. Sending a second verdict at the same rank updates that review. Read the reviews with `GET` on the same URL without `/{rank}`.
+
+`GET /api/v1/projects/{projectId}/evaluation` reports review coverage and first-ranked candidate confirmation. The confirmation rate divides confirmed first-ranked candidates by first-ranked candidates with a confirmed or rejected verdict. Rates with zero denominators are returned as null.

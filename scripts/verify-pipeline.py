@@ -4,11 +4,11 @@ import json
 import os
 import subprocess
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 API = f"http://127.0.0.1:{os.environ['RELEASELENS_SMOKE_API_PORT']}"
@@ -21,13 +21,13 @@ COMPOSE = [
 ]
 
 
-def request(url, expected, token=None, body=None):
+def request(url, expected, token=None, body=None, method=None):
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if body is not None:
         headers["Content-Type"] = "application/json"
-    query = Request(url, None if body is None else json.dumps(body).encode(), headers)
+    query = Request(url, None if body is None else json.dumps(body).encode(), headers, method=method)
     try:
         response = urlopen(query, timeout=8)
     except HTTPError as error:
@@ -63,6 +63,71 @@ def api_is_scraped():
     return any(row["value"][1] == "1" for row in response["data"]["result"])
 
 
+def publish_dependency_trace(project_id, deployed_at):
+    trace_id = uuid4().hex
+    parent_id = uuid4().hex[:16]
+    start = int((deployed_at + timedelta(seconds=5)).timestamp()) * 1_000_000_000
+
+    def batch(service, span):
+        attributes = {
+            "service.name": service, "service.version": "v1",
+            "releaselens.project.id": project_id, "deployment.environment.name": "production",
+        }
+        return {
+            "resource": {"attributes": [
+                {"key": key, "value": {"stringValue": value}} for key, value in attributes.items()
+            ]},
+            "scopeSpans": [{"spans": [{"traceId": trace_id, **span}]}],
+        }
+
+    otlp = f"http://127.0.0.1:{os.environ['OTLP_HTTP_PORT']}/v1/traces"
+    _, response = request(otlp, (200,), body={"resourceSpans": [
+        batch("checkout", {"spanId": parent_id, "name": "reserve", "kind": 3,
+                           "startTimeUnixNano": str(start), "endTimeUnixNano": str(start + 300_000_000)}),
+        batch("inventory", {"spanId": uuid4().hex[:16], "parentSpanId": parent_id, "name": "reserve", "kind": 2,
+                            "startTimeUnixNano": str(start + 10_000_000), "endTimeUnixNano": str(start + 200_000_000)}),
+    ]})
+    assert not int((response or {}).get("partialSuccess", {}).get("rejectedSpans", 0))
+    # Wait until the trace is searchable before scheduling the deployment.
+    search = urlencode({"q": '{ resource.releaselens.project.id = "' + project_id + '" }',
+                        "start": int(deployed_at.timestamp()) - 600, "end": int(time.time())})
+
+    def searchable():
+        response = subprocess.run(COMPOSE + ["exec", "-T", "api", "curl", "-fsS", "--max-time", "5",
+                                              f"http://tempo:3200/api/search?{search}"],
+                                  capture_output=True, text=True, timeout=15)
+        if response.returncode:
+            return False
+        return any(int(row["traceID"], 16) == int(trace_id, 16)
+                   for row in (json.loads(response.stdout).get("traces") or []))
+
+    wait_for("OTLP trace to be searchable in Tempo", searchable)
+    return trace_id
+
+
+def verify_evaluation(project_url, report_url, deployment_id):
+    # Seed a candidate in the disposable report to exercise reviews independently of regression thresholds.
+    subprocess.run(COMPOSE + [
+        "exec", "-T", "postgres", "psql", "-Xq", "-v", "ON_ERROR_STOP=1", "-U", "releaselens", "-d", "releaselens", "-c",
+        """UPDATE investigations SET report = jsonb_set(report, '{rootCauseAnalysis}',
+              '{"status":"HYPOTHESES_FOUND","candidates":[{"operation":"reserve","signal":"ERROR_SPAN"}]}')
+           WHERE deployment_id = '""" + str(UUID(deployment_id)) + "'::uuid",
+    ], check=True, timeout=15)
+    review_url = report_url + "/evaluation/1"
+    verdict = {"verdict": "CONFIRMED", "note": "Reviewed in the smoke check"}
+    request(review_url, (401,), body=verdict, method="PUT")
+    request(report_url + "/evaluation/2", (404,), ADMIN, verdict, "PUT")
+    _, review = request(review_url, (200,), ADMIN, verdict, "PUT")
+    assert review["candidateRank"] == 1 and review["verdict"] == "CONFIRMED"
+    _, summary = request(project_url + "/evaluation", (200,), ADMIN)
+    assert summary["reviewCoverage"] == 1 and summary["topCandidateConfirmationRate"] == 1
+    request(review_url, (200,), ADMIN, {"verdict": "REJECTED"}, "PUT")
+    _, reviews = request(report_url + "/evaluation", (200,), ADMIN)
+    assert len(reviews) == 1 and reviews[0]["verdict"] == "REJECTED"
+    _, summary = request(project_url + "/evaluation", (200,), ADMIN)
+    assert summary["reviewed"] == 1 and summary["topCandidateConfirmationRate"] == 0
+
+
 def main():
     wait_for("API readiness", lambda: request(API + "/actuator/health/readiness", (200, 503))[0] == 200)
     request(f"{API}/api/v1/projects", (401,))
@@ -75,10 +140,12 @@ def main():
     request(project_url + "/environments", (201,), ADMIN, {"key": "production"})
 
     intake = f"{API}/api/v1/ingest/projects/{project_id}/deployments"
+    deployed_at = datetime.now(timezone.utc) - timedelta(seconds=15)
+    trace_id = publish_dependency_trace(project_id, deployed_at)
     release = {
         "repository": "releaselens/ci", "serviceKey": "checkout", "environmentKey": "production",
         "externalDeploymentId": "ci-deployment", "version": "v1", "commitSha": "a" * 40,
-        "deployedAt": datetime.now(timezone.utc).isoformat(),
+        "deployedAt": deployed_at.isoformat(),
     }
     _, deployment = request(intake, (201,), project["ingestionToken"], release)
     _, replay = request(intake, (200,), project["ingestionToken"], release)
@@ -88,17 +155,27 @@ def main():
     request(report_url, (401,), project["ingestionToken"])
     request(f"{API}/api/v1/projects/{uuid4()}/deployments/{deployment_id}/investigation", (404,), ADMIN)
 
-    report = wait_for("Kafka processing and investigation assembly", lambda: ready_report(report_url))
+    report = wait_for("Kafka processing and investigation assembly", lambda: ready_report(report_url), timeout=150)
     assert report["deploymentId"] == deployment_id
     assert report["status"] == "PARTIAL"
     assert report["telemetry"]["status"] == report["changes"]["status"] == "NO_BASELINE"
     assert report["regression"]["status"] == "INCONCLUSIVE"
+    assert report["rootCauseAnalysis"]["status"] == "INCONCLUSIVE"
+    graph = report["dependencyGraph"]
+    assert graph["status"] == "COLLECTED" and graph["nodes"] == ["checkout", "inventory"], graph
+    assert len(graph["edges"]) == 1
+    edge = graph["edges"][0]
+    assert (edge["source"], edge["target"], edge["observedCalls"]) == ("checkout", "inventory", 1), edge
+    assert int(edge["traceIds"][0], 16) == int(trace_id, 16)
+    request(report_url + "/evaluation", (200,), ADMIN)
+    _, summary = request(project_url + "/evaluation", (200,), ADMIN)
+    assert summary["candidates"] == 0 and summary["topCandidateConfirmationRate"] is None
     work = subprocess.check_output(COMPOSE + [
         "exec", "-T", "postgres", "psql", "-XAt", "-U", "releaselens", "-d", "releaselens", "-c",
         "SELECT (SELECT count(*) FROM deployments), (SELECT count(*) FROM pipeline_runs), "
         "(SELECT count(*) FROM pipeline_evidence), (SELECT count(*) FROM investigations);",
     ], text=True, timeout=15)
-    assert work.strip() == "1|1|3|1", work
+    assert work.strip() == "1|1|5|1", work
     search_url = f"{API}/api/v1/knowledge/search?{urlencode({'projectId': project_id, 'q': 'checkout v1', 'limit': 5})}"
     graph_url = f"{API}/api/v1/knowledge/graph?{urlencode({'projectId': project_id})}"
     knowledge = wait_for("knowledge graph and searchable investigation", lambda: (
@@ -106,7 +183,7 @@ def main():
             request(search_url, (200,), ADMIN)[1], request(graph_url, (200,), ADMIN)[1])))
     assert knowledge[0] and knowledge[0][0]["deploymentId"] == deployment_id
     assert len(knowledge[1]["edges"]) >= 3
-    print("Kafka delivered one deployment through three evidence jobs; regression, RAG search, and graph facts were persisted.", flush=True)
+    print("Kafka delivered one deployment through five evidence jobs. Tempo trace dependencies, regression, and the knowledge graph were persisted.", flush=True)
 
     key = f"releaselens:investigation:v1:{project_id}:{deployment_id}"
     ttl = subprocess.check_output(COMPOSE + ["exec", "-T", "redis", "redis-cli", "TTL", key], text=True, timeout=15)
@@ -114,6 +191,8 @@ def main():
     subprocess.run(COMPOSE + ["stop", "redis"], check=True, timeout=30)
     assert request(report_url, (200,), ADMIN)[1] == report
     print("Redis cached the completed report and PostgreSQL served it during the cache outage.", flush=True)
+
+    verify_evaluation(project_url, report_url, deployment_id)
 
     wait_for("authenticated API metrics scrape", api_is_scraped, timeout=40)
     print("Prometheus scraped the authenticated API endpoint.", flush=True)

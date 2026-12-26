@@ -38,3 +38,5 @@ releaselens:
     error-rate-increase: ${RELEASELENS_REGRESSION_ERROR_RATE_INCREASE:0.02}
     latency-relative-increase: ${RELEASELENS_REGRESSION_LATENCY_RELATIVE_INCREASE:0.25}
     latency-absolute-increase-seconds: ${RELEASELENS_REGRESSION_LATENCY_ABSOLUTE_INCREASE_SECONDS:0.05}
+    tempo-url: ${RELEASELENS_TEMPO_URL:http://127.0.0.1:3200}
+    slow-span-millis: ${RELEASELENS_RCA_SLOW_SPAN_MILLIS:500}

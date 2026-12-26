@@ -70,12 +70,13 @@ class DeploymentListener {
                 )
                 INSERT INTO pipeline_evidence (deployment_id, kind, window_seconds, available_at)
                 SELECT c.deployment_id, task.kind, :window,
-                       CASE WHEN task.kind IN ('telemetry', 'regression') AND c.baseline_deployment_id IS NOT NULL
+                       CASE WHEN task.kind = 'dependencies'
+                           OR (task.kind IN ('telemetry', 'regression') AND c.baseline_deployment_id IS NOT NULL)
                            THEN d.deployed_at + :delay * interval '1 second'
                            ELSE now()
                        END
                 FROM created c JOIN deployments d ON d.id = c.deployment_id
-                CROSS JOIN (VALUES ('telemetry'), ('changes'), ('regression')) task(kind)
+                CROSS JOIN (VALUES ('telemetry'), ('changes'), ('regression'), ('rca'), ('dependencies')) task(kind)
                 """)
                 .param("id", deploymentId)
                 .param("window", windowSeconds)

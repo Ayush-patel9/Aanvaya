@@ -1,0 +1,17 @@
+apiVersion: 1
+datasources:
+  - name: ReleaseLens Tempo
+    uid: releaselens-tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    editable: false
+    jsonData:
+      nodeGraph:
+        enabled: true
+  - name: ReleaseLens Prometheus
+    uid: releaselens-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    editable: false

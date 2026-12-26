@@ -78,8 +78,9 @@ A disposable Compose stack processed two releases through Kafka. The first produ
 - [x] Persist searchable investigation documents and a project-scoped deployment/service/environment/commit graph.
 - [x] Expose authenticated PostgreSQL full-text retrieval and graph read endpoints.
 - [ ] Add vector embeddings and semantic retrieval after selecting an embedding provider and retention policy.
-- [ ] Add Tempo trace evidence and ranked trace-operation hypotheses. [Issue #2](https://github.com/Ayush-patel9/Aanvaya/issues/2)
-- [ ] Add developer feedback to the evidence workflow.
+- [x] Add Tempo trace evidence and ranked trace-operation hypotheses. [Issue #2](https://github.com/Ayush-patel9/Aanvaya/issues/2)
+- [x] Add RCA candidate review and project evaluation metrics.
+- [x] Provision Grafana data sources and include observed service dependencies in investigations.
 - [ ] Backfill deployments recorded before the outbox migration. [Issue #3](https://github.com/Ayush-patel9/Aanvaya/issues/3)
 - [ ] Define operator identities and project roles. [Issue #4](https://github.com/Ayush-patel9/Aanvaya/issues/4)
 - [ ] Define TLS termination, backup/restore, and production ingress limits before an external rollout.

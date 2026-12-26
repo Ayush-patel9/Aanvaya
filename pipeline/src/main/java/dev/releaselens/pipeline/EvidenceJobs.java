@@ -23,7 +23,7 @@ class EvidenceJobs {
 
     record Job(UUID deploymentId, UUID projectId, String repository, String serviceKey, String environmentKey, String version,
             String commitSha, OffsetDateTime deployedAt, String baselineVersion, String baselineCommitSha,
-            int windowSeconds, int attempts, String telemetryResult) {}
+            int windowSeconds, int attempts, String telemetryResult, String regressionResult) {}
 
     void process(String kind, Function<Job, Map<String, Object>> collect) {
         for (int index = 0; index < 10; index++) {
@@ -37,7 +37,8 @@ class EvidenceJobs {
         var due = jdbc.sql("""
                 SELECT d.id AS deployment_id, d.project_id, p.repository, d.service_key, d.environment_key, d.version,
                        d.commit_sha, d.deployed_at, b.version AS baseline_version,
-                       b.commit_sha AS baseline_commit_sha, e.window_seconds, e.attempts, telemetry.result::text AS telemetry_result
+                       b.commit_sha AS baseline_commit_sha, e.window_seconds, e.attempts,
+                       telemetry.result::text AS telemetry_result, regression.result::text AS regression_result
                 FROM pipeline_evidence e
                 JOIN pipeline_runs r ON r.deployment_id = e.deployment_id
                 JOIN deployments d ON d.id = e.deployment_id
@@ -45,7 +46,10 @@ class EvidenceJobs {
                 LEFT JOIN deployments b ON b.id = r.baseline_deployment_id
                 LEFT JOIN pipeline_evidence telemetry ON e.kind = 'regression'
                     AND telemetry.deployment_id = e.deployment_id AND telemetry.kind = 'telemetry'
-                WHERE (e.kind <> 'regression' OR telemetry.result IS NOT NULL)
+                LEFT JOIN pipeline_evidence regression ON e.kind = 'rca'
+                    AND regression.deployment_id = e.deployment_id AND regression.kind = 'regression'
+                WHERE (e.kind <> 'rca' OR regression.result IS NOT NULL)
+                  AND (e.kind <> 'regression' OR telemetry.result IS NOT NULL)
                   AND e.kind = :kind AND e.result IS NULL AND e.available_at <= now()
                 ORDER BY e.available_at, e.deployment_id LIMIT 1
                 FOR UPDATE OF e SKIP LOCKED
