@@ -29,7 +29,7 @@ flowchart LR
 | `api` | Owns the catalog, GitHub intake, deployment history, database migrations, Kafka publishing, and investigation reads. |
 | `telemetry-worker` | Consumes deployment events, creates the investigation run and evidence jobs, and queries Prometheus after the observation window. |
 | `changes-worker` | Uses the baseline and deployment commit SHAs to fetch GitHub's commit comparison. Stores commit counts, up to 50 changed files, and a link to the full comparison. |
-| `regression-worker` | Applies configurable minimum traffic and absolute 5xx-rate increase thresholds. Returns `INCONCLUSIVE` when baseline or traffic is inadequate. |
+| `regression-worker` | Evaluates 5xx rates and p95 latency against configurable thresholds after telemetry finishes. Returns `INCONCLUSIVE` when baseline or traffic is inadequate. |
 | `investigation-worker` | Assembles telemetry, change, and regression evidence after all jobs finish. |
 | `knowledge-worker` | Persists searchable investigation documents and deployment, service, environment, and commit graph facts. |
 
@@ -64,13 +64,17 @@ GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation
 | `200 NOT_QUEUED` | The deployment predates outbox support. |
 | `404` | There is no deployment with that ID in the requested project. |
 
-The baseline is the latest earlier deployment for the same project, service, and environment when the run is created. Both jobs reuse that baseline. A matching Kafka redelivery reuses the existing run. Evidence requests that fail are retried before the report records that source as unavailable.
+The baseline is the latest earlier deployment for the same project, service, and environment when the run is created. All evidence stages use that baseline. A matching Kafka redelivery reuses the existing run. Evidence requests that fail are retried before the report records that source as unavailable.
 
-## Connect application telemetry
+## Regression decisions
 
 Set `RELEASELENS_REGRESSION_MINIMUM_REQUESTS` (default `100`) and `RELEASELENS_REGRESSION_ERROR_RATE_INCREASE` (default `0.02`, an absolute two percentage point increase). This deterministic rule does not claim causality. Reports record `REGRESSION_DETECTED`, `NO_REGRESSION_DETECTED`, or `INCONCLUSIVE` with measured rates and thresholds.
 
+The latency signal compares p95 estimated from classic Prometheus histogram buckets. A latency regression must meet both `RELEASELENS_REGRESSION_LATENCY_RELATIVE_INCREASE` (default `0.25`) and `RELEASELENS_REGRESSION_LATENCY_ABSOLUTE_INCREASE_SECONDS` (default `0.05`). Either signal can flag a regression. A missing histogram leaves the latency signal inconclusive and still allows a 5xx decision. The worker waits for telemetry to finish, including its retries, before evaluating either signal.
+
 After report assembly, the knowledge worker indexes it in PostgreSQL full-text search and creates project-scoped deployment, service, environment, and commit nodes with deployment relations. Authenticated endpoints are `GET /api/v1/knowledge/search?projectId={uuid}&q={text}` and `GET /api/v1/knowledge/graph?projectId={uuid}`. Retrieval currently uses lexical PostgreSQL search over recorded evidence. Vector embeddings and richer trace/change graph edges remain future work.
+
+## Connect application telemetry
 
 The worker reads the Prometheus counter `http_server_request_duration_seconds_count` by default. Set `RELEASELENS_REQUEST_COUNTER` if the monitored app exports a compatible counter under another name. Export HTTP response status as `http.response.status_code` and set these OpenTelemetry resource attributes.
 
@@ -81,4 +85,4 @@ The worker reads the Prometheus counter `http_server_request_duration_seconds_co
 | `deployment.environment.name` | Registered environment key |
 | `service.version` | Version in the deployment record, or the commit SHA for native GitHub webhooks |
 
-The Collector promotes resource attributes into Prometheus labels. The worker compares estimated request counts and server error rates from adjacent windows for the baseline and new versions. The window defaults to 300 seconds per side with a 30 second scrape delay. These can be configured with `RELEASELENS_OBSERVATION_WINDOW_SECONDS` and `RELEASELENS_SCRAPE_DELAY_SECONDS`. Reports provide evidence for investigation. Trace analysis, regression classification, and causal attribution remain separate milestones. [Prometheus HTTP query API](https://prometheus.io/docs/prometheus/latest/querying/api/)
+The Collector promotes resource attributes into Prometheus labels. The worker compares estimated request counts and server error rates from adjacent windows for the baseline and new versions. The window defaults to 300 seconds per side with a 30 second scrape delay. These can be configured with `RELEASELENS_OBSERVATION_WINDOW_SECONDS` and `RELEASELENS_SCRAPE_DELAY_SECONDS`. Reports provide evidence for investigation. For p95, export classic histogram buckets for the same HTTP requests and labels. Set `RELEASELENS_LATENCY_BUCKET` to override `http_server_request_duration_seconds_bucket`. [Prometheus histogram quantiles](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile) [Prometheus HTTP query API](https://prometheus.io/docs/prometheus/latest/querying/api/)

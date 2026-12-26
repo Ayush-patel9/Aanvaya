@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
 
 @Component
 @ConditionalOnProperty(name = "releaselens.pipeline.role", havingValue = "telemetry")
@@ -17,13 +18,19 @@ class TelemetryWorker {
     private final EvidenceHttp http;
     private final String prometheus;
     private final String counter;
+    private final String latencyBucket;
 
     TelemetryWorker(EvidenceJobs jobs, EvidenceHttp http,
             @Value("${releaselens.pipeline.prometheus-url}") String prometheus,
-            @Value("${releaselens.pipeline.request-counter}") String counter) {
+            @Value("${releaselens.pipeline.request-counter}") String counter,
+            @Value("${releaselens.pipeline.latency-bucket}") String latencyBucket) {
         if (!counter.matches("[a-zA-Z_:][a-zA-Z0-9_:]*")) {
             throw new IllegalArgumentException("Request counter must be a Prometheus metric name");
         }
+        if (!latencyBucket.matches("[a-zA-Z_:][a-zA-Z0-9_:]*")) {
+            throw new IllegalArgumentException("Latency bucket must be a Prometheus metric name");
+        }
+        this.latencyBucket = latencyBucket;
         this.jobs = jobs;
         this.http = http;
         this.prometheus = prometheus.replaceFirst("/+$", "");
@@ -31,7 +38,7 @@ class TelemetryWorker {
     }
 
     record Window(String version, OffsetDateTime endsAt, Double requestCount, Double serverErrorCount,
-            Double serverErrorRate) {
+            Double serverErrorRate, Double p95LatencySeconds) {
         boolean hasTraffic() {
             return requestCount != null && requestCount > 0;
         }
@@ -53,21 +60,14 @@ class TelemetryWorker {
     }
 
     private Window query(EvidenceJobs.Job job, String version, OffsetDateTime end) {
-        String expression = """
-                sum by (http_response_status_code) (increase(%s{
-                    releaselens_project_id=%s, service_name=%s, deployment_environment_name=%s,
-                    service_version=%s, http_response_status_code=~"[1-5][0-9][0-9]"
-                }[%ds]))
-                """.formatted(counter, label(job.projectId().toString()), label(job.serviceKey()),
+        String selector = """
+                {releaselens_project_id=%s, service_name=%s, deployment_environment_name=%s,
+                 service_version=%s, http_response_status_code=~"[1-5][0-9][0-9]"}[%ds]
+                """.formatted(label(job.projectId().toString()), label(job.serviceKey()),
                 label(job.environmentKey()), label(version), job.windowSeconds()).strip();
-        URI uri = URI.create(prometheus + "/api/v1/query?query=" + encode(expression) + "&time=" + encode(end.toString()));
-        var response = http.get(uri, "");
-        var results = response.path("data").path("result");
-        if (!"success".equals(response.path("status").asString("")) || !results.isArray()) {
-            throw new EvidenceHttp.Unavailable("Prometheus returned an invalid query result");
-        }
+        var results = query("sum by (http_response_status_code) (increase(" + counter + selector + "))", end);
         if (results.isEmpty()) {
-            return new Window(version, end, null, null, null);
+            return new Window(version, end, null, null, null, null);
         }
         double requests = 0;
         double errors = 0;
@@ -81,7 +81,25 @@ class TelemetryWorker {
                 errors += estimate;
             }
         }
-        return new Window(version, end, requests, errors, requests > 0 ? errors / requests : null);
+        Double p95 = requests > 0 ? latency(selector, end) : null;
+        return new Window(version, end, requests, errors, requests > 0 ? errors / requests : null, p95);
+    }
+
+    private Double latency(String selector, OffsetDateTime end) {
+        var values = query("histogram_quantile(0.95, sum by (le) (increase("
+                + latencyBucket + selector + ")))", end);
+        double seconds = values.path(0).path("value").path(1).asDouble(Double.NaN);
+        return Double.isFinite(seconds) && seconds >= 0 ? seconds : null;
+    }
+
+    private JsonNode query(String expression, OffsetDateTime end) {
+        URI uri = URI.create(prometheus + "/api/v1/query?query=" + encode(expression) + "&time=" + encode(end.toString()));
+        var response = http.get(uri, "");
+        var results = response.path("data").path("result");
+        if (!"success".equals(response.path("status").asString("")) || !results.isArray()) {
+            throw new EvidenceHttp.Unavailable("Prometheus returned an invalid query result");
+        }
+        return results;
     }
 
     private static String label(String value) {

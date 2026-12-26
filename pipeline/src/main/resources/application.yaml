@@ -31,7 +31,10 @@ releaselens:
     scrape-delay-seconds: ${RELEASELENS_SCRAPE_DELAY_SECONDS:30}
     prometheus-url: ${RELEASELENS_PROMETHEUS_URL:http://127.0.0.1:9090}
     request-counter: ${RELEASELENS_REQUEST_COUNTER:http_server_request_duration_seconds_count}
+    latency-bucket: ${RELEASELENS_LATENCY_BUCKET:http_server_request_duration_seconds_bucket}
     github-api-url: ${RELEASELENS_GITHUB_API_URL:https://api.github.com}
     github-token: ${RELEASELENS_GITHUB_READ_TOKEN:}
     minimum-requests: ${RELEASELENS_REGRESSION_MINIMUM_REQUESTS:100}
     error-rate-increase: ${RELEASELENS_REGRESSION_ERROR_RATE_INCREASE:0.02}
+    latency-relative-increase: ${RELEASELENS_REGRESSION_LATENCY_RELATIVE_INCREASE:0.25}
+    latency-absolute-increase-seconds: ${RELEASELENS_REGRESSION_LATENCY_ABSOLUTE_INCREASE_SECONDS:0.05}
