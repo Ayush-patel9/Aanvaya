@@ -37,7 +37,7 @@ class TelemetryWorker {
         this.counter = counter;
     }
 
-    record Window(String version, OffsetDateTime endsAt, Double requestCount, Double serverErrorCount,
+    record Window(String version, OffsetDateTime startsAt, OffsetDateTime endsAt, Double requestCount, Double serverErrorCount,
             Double serverErrorRate, Double p95LatencySeconds) {
         boolean hasTraffic() {
             return requestCount != null && requestCount > 0;
@@ -53,6 +53,10 @@ class TelemetryWorker {
         if (job.baselineVersion() == null) {
             return Map.of("status", "NO_BASELINE");
         }
+        if (job.version().equals(job.baselineVersion()) && !job.commitSha().equals(job.baselineCommitSha())) {
+            return Map.of("status", "AMBIGUOUS_VERSION",
+                    "reason", "The baseline and release use the same telemetry version for different commits");
+        }
         Window before = query(job, job.baselineVersion(), job.deployedAt());
         Window after = query(job, job.version(), job.deployedAt().plusSeconds(job.windowSeconds()));
         return Map.of("status", before.hasTraffic() && after.hasTraffic() ? "COLLECTED" : "INSUFFICIENT_DATA",
@@ -67,7 +71,7 @@ class TelemetryWorker {
                 label(job.environmentKey()), label(version), job.windowSeconds()).strip();
         var results = query("sum by (http_response_status_code) (increase(" + counter + selector + "))", end);
         if (results.isEmpty()) {
-            return new Window(version, end, null, null, null, null);
+            return new Window(version, end.minusSeconds(job.windowSeconds()), end, null, null, null, null);
         }
         double requests = 0;
         double errors = 0;
@@ -82,7 +86,7 @@ class TelemetryWorker {
             }
         }
         Double p95 = requests > 0 ? latency(selector, end) : null;
-        return new Window(version, end, requests, errors, requests > 0 ? errors / requests : null, p95);
+        return new Window(version, end.minusSeconds(job.windowSeconds()), end, requests, errors, requests > 0 ? errors / requests : null, p95);
     }
 
     private Double latency(String selector, OffsetDateTime end) {

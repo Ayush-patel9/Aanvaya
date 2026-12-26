@@ -15,7 +15,7 @@ flowchart LR
     Telemetry -->|Save metrics evidence| PG
     Changes -->|Save changes evidence| PG
     PG -->|Telemetry evidence| Regression[Regression worker]
-    Regression -->|Threshold result| PG
+    Regression -->|Signal decisions| PG
     PG -->|Detected regression| RCA[RCA worker]
     Tempo[(Tempo)] -->|Matching spans| RCA
     RCA -->|Save hypotheses| PG
@@ -34,7 +34,7 @@ flowchart LR
 | `api` | Owns the catalog, GitHub intake, deployment history, database migrations, Kafka publishing, and investigation reads. |
 | `telemetry-worker` | Consumes deployment events, creates the investigation run and evidence jobs, and queries Prometheus after the observation window. |
 | `changes-worker` | Uses the baseline and deployment commit SHAs to fetch GitHub's commit comparison. Stores commit counts, up to 50 changed files, and a link to the full comparison. |
-| `regression-worker` | Evaluates 5xx rates and p95 latency against configurable thresholds after telemetry finishes. Returns `INCONCLUSIVE` when baseline or traffic is inadequate. |
+| `regression-worker` | Tests for a significant 5xx increase and evaluates p95 latency against configurable thresholds after telemetry finishes. |
 | `rca-worker` | Compares sampled error and slow spans in Tempo and ranks operations for review. |
 | `dependency-worker` | Builds a directed graph from matched client and server spans in sampled deployment traces. |
 | `investigation-worker` | Assembles telemetry, changes, regression, root cause, and dependency evidence after all jobs finish. |
@@ -67,17 +67,17 @@ GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation
 | --- | --- |
 | `202 PENDING` | The deployment is queued or the evidence jobs are still running. |
 | `200 COMPLETE` | Both evidence sources contributed data. |
-| `200 PARTIAL` | At least one source returned no baseline, insufficient data, or an unavailable result. |
+| `200 PARTIAL` | Evidence was incomplete, inconclusive, or unavailable. Read each stage for its outcome. |
 | `200 NOT_QUEUED` | The deployment predates outbox support. |
 | `404` | There is no deployment with that ID in the requested project. |
 
-The baseline is the latest earlier deployment for the same project, service, and environment when the run is created. All evidence stages use that baseline. A matching Kafka redelivery reuses the existing run. Evidence requests that fail are retried before the report records that source as unavailable.
+The baseline is the latest earlier deployment for the same project, service, and environment when the run is created. All evidence stages use that baseline. New reports include the baseline and release versions, commit SHAs, and deployment times. A matching Kafka redelivery reuses the existing run. Evidence requests that fail are retried before the report records that source as unavailable.
 
 ## Regression decisions
 
-Set `RELEASELENS_REGRESSION_MINIMUM_REQUESTS` (default `100`) and `RELEASELENS_REGRESSION_ERROR_RATE_INCREASE` (default `0.02`, an absolute two percentage point increase). This deterministic rule does not claim causality. Reports record `REGRESSION_DETECTED`, `NO_REGRESSION_DETECTED`, or `INCONCLUSIVE` with measured rates and thresholds.
+Set `RELEASELENS_REGRESSION_MINIMUM_REQUESTS` (default `100`) for each observation window. The 5xx signal flags an increase when it reaches `RELEASELENS_REGRESSION_ERROR_RATE_INCREASE` (default `0.02`, or two percentage points) and passes a one-sided pooled two-proportion z test at α = 0.05. A material increase with an expected count below five in any cell yields an inconclusive 5xx result. The report records the method, measured increase, and z score when the approximation applies. The test uses Prometheus counter estimates and assumes independent observations. Treat the result as a rollout signal because retries and changes in traffic mix can also affect rates. [NIST two-proportion test](https://www.itl.nist.gov/div898/handbook/prc/section3/prc33.htm)
 
-The latency signal compares p95 estimated from classic Prometheus histogram buckets. A latency regression must meet both `RELEASELENS_REGRESSION_LATENCY_RELATIVE_INCREASE` (default `0.25`) and `RELEASELENS_REGRESSION_LATENCY_ABSOLUTE_INCREASE_SECONDS` (default `0.05`). Either signal can flag a regression. A missing histogram leaves the latency signal inconclusive and still allows a 5xx decision. The worker waits for telemetry to finish, including its retries, before evaluating either signal.
+The latency signal compares p95 estimated from classic Prometheus histogram buckets. A latency regression must meet both `RELEASELENS_REGRESSION_LATENCY_RELATIVE_INCREASE` (default `0.25`) and `RELEASELENS_REGRESSION_LATENCY_ABSOLUTE_INCREASE_SECONDS` (default `0.05`). Either signal can flag a regression. The p95 rule uses effect-size thresholds. Missing evidence for either signal still allows the other to reach a decision, and both inconclusive signals produce an inconclusive report. The worker waits for telemetry to finish, including its retries, before evaluating either signal.
 
 After report assembly, the knowledge worker indexes it in PostgreSQL full-text search and creates project-scoped deployment, service, environment, and commit nodes with deployment relations. Authenticated endpoints are `GET /api/v1/knowledge/search?projectId={uuid}&q={text}` and `GET /api/v1/knowledge/graph?projectId={uuid}`. Retrieval currently uses lexical PostgreSQL search over recorded evidence. Vector embeddings and richer trace/change graph edges remain future work.
 
@@ -91,6 +91,15 @@ The worker reads the Prometheus counter `http_server_request_duration_seconds_co
 | `service.name` | Registered service key |
 | `deployment.environment.name` | Registered environment key |
 | `service.version` | Version in the deployment record, or the commit SHA for native GitHub webhooks |
+
+Set these attributes on the **deployed application** that emits HTTP metrics and traces. For example, set the following values on the `checkout` workload in production, replacing the project UUID and version with the values registered in ReleaseLens.
+
+```sh
+export OTEL_SERVICE_NAME=checkout
+export OTEL_RESOURCE_ATTRIBUTES="releaselens.project.id=$RELEASELENS_PROJECT_ID,deployment.environment.name=production,service.version=$RELEASE_VERSION"
+```
+
+Assign distinct telemetry versions to distinct commits. If consecutive deployments share a version label but have different commits, the comparison reports `AMBIGUOUS_VERSION` because their requests share the same label.
 
 The Collector promotes resource attributes into Prometheus labels. The worker compares estimated request counts and server error rates from adjacent windows for the baseline and new versions. The window defaults to 300 seconds per side with a 30 second scrape delay. These can be configured with `RELEASELENS_OBSERVATION_WINDOW_SECONDS` and `RELEASELENS_SCRAPE_DELAY_SECONDS`. Reports provide evidence for investigation. For p95, export classic histogram buckets for the same HTTP requests and labels. Set `RELEASELENS_LATENCY_BUCKET` to override `http_server_request_duration_seconds_bucket`. [Prometheus histogram quantiles](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile) [Prometheus HTTP query API](https://prometheus.io/docs/prometheus/latest/querying/api/)
 

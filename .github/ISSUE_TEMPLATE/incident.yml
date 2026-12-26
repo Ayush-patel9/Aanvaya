@@ -1,0 +1,31 @@
+name: Pipeline incident
+description: Investigate a failed deployment or investigation pipeline
+labels: [bug]
+body:
+  - type: input
+    id: run
+    attributes:
+      label: Workflow run or investigation ID
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Affected stage
+      options:
+        - Ingestion
+        - Kafka or outbox
+        - Regression detection
+        - Evidence collection
+        - Knowledge retrieval
+        - Console
+        - Unknown
+    validations:
+      required: true
+  - type: textarea
+    id: symptoms
+    attributes:
+      label: Symptoms and reproduction
+      description: Include timestamps and sanitized logs. Remove credentials.
+    validations:
+      required: true

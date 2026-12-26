@@ -1,0 +1,26 @@
+name: Technical task
+description: Track engineering work with verifiable outcomes
+labels: [enhancement]
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Explain the current limitation and affected component.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Implementation scope
+      description: List the work needed to complete this task.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance checklist
+      value: |
+        - [ ] Add a verifiable outcome
+    validations:
+      required: true

@@ -1,5 +1,6 @@
 """Exercise the disposable Compose stack created by pipeline-smoke.sh."""
 
+import hmac
 import json
 import os
 import subprocess
@@ -8,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 
 API = f"http://127.0.0.1:{os.environ['RELEASELENS_SMOKE_API_PORT']}"
@@ -21,13 +22,14 @@ COMPOSE = [
 ]
 
 
-def request(url, expected, token=None, body=None, method=None):
-    headers = {"Accept": "application/json"}
+def request(url, expected, token=None, body=None, method=None, extra_headers=None):
+    headers = {"Accept": "application/json", **(extra_headers or {})}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if body is not None:
         headers["Content-Type"] = "application/json"
-    query = Request(url, None if body is None else json.dumps(body).encode(), headers, method=method)
+    payload = body if isinstance(body, bytes) or body is None else json.dumps(body).encode()
+    query = Request(url, payload, headers, method=method)
     try:
         response = urlopen(query, timeout=25)
     except HTTPError as error:
@@ -63,14 +65,14 @@ def api_is_scraped():
     return any(row["value"][1] == "1" for row in response["data"]["result"])
 
 
-def publish_dependency_trace(project_id, deployed_at):
+def publish_dependency_trace(project_id, deployed_at, version="v1", error=False):
     trace_id = uuid4().hex
     parent_id = uuid4().hex[:16]
     start = int((deployed_at + timedelta(seconds=5)).timestamp()) * 1_000_000_000
 
     def batch(service, span):
         attributes = {
-            "service.name": service, "service.version": "v1",
+            "service.name": service, "service.version": version,
             "releaselens.project.id": project_id, "deployment.environment.name": "production",
         }
         return {
@@ -83,7 +85,8 @@ def publish_dependency_trace(project_id, deployed_at):
     otlp = f"http://127.0.0.1:{os.environ['OTLP_HTTP_PORT']}/v1/traces"
     _, response = request(otlp, (200,), body={"resourceSpans": [
         batch("checkout", {"spanId": parent_id, "name": "reserve", "kind": 3,
-                           "startTimeUnixNano": str(start), "endTimeUnixNano": str(start + 300_000_000)}),
+                           "startTimeUnixNano": str(start), "endTimeUnixNano": str(start + 300_000_000),
+                           "status": {"code": 2 if error else 1}}),
         batch("inventory", {"spanId": uuid4().hex[:16], "parentSpanId": parent_id, "name": "reserve", "kind": 2,
                             "startTimeUnixNano": str(start + 10_000_000), "endTimeUnixNano": str(start + 200_000_000)}),
     ]})
@@ -105,14 +108,99 @@ def publish_dependency_trace(project_id, deployed_at):
     return trace_id
 
 
-def verify_evaluation(project_url, report_url, deployment_id):
-    # Seed a candidate in the disposable report to exercise reviews independently of regression thresholds.
-    subprocess.run(COMPOSE + [
-        "exec", "-T", "postgres", "psql", "-Xq", "-v", "ON_ERROR_STOP=1", "-U", "releaselens", "-d", "releaselens", "-c",
-        """UPDATE investigations SET report = jsonb_set(report, '{rootCauseAnalysis}',
-              '{"status":"HYPOTHESES_FOUND","candidates":[{"operation":"reserve","signal":"ERROR_SPAN"}]}')
-           WHERE deployment_id = '""" + str(UUID(deployment_id)) + "'::uuid",
-    ], check=True, timeout=15)
+def publish_histograms(project_id, version, seconds, error_percent):
+    otlp = f"http://127.0.0.1:{os.environ['OTLP_HTTP_PORT']}/v1/metrics"
+    started_ns = time.time_ns()
+    until = time.monotonic() + seconds
+    attributes = {
+        "service.name": "checkout", "service.version": version, "service.instance.id": version,
+        "releaselens.project.id": project_id, "deployment.environment.name": "production",
+    }
+    for step in range(1, 100):
+        points = []
+        for status, share in (("200", 100 - error_percent), ("500", error_percent)):
+            count = step * share
+            points.append({
+                "attributes": [{"key": "http.response.status_code", "value": {"stringValue": status}}],
+                "startTimeUnixNano": str(started_ns), "timeUnixNano": str(time.time_ns()),
+                "count": str(count), "sum": count * 0.2,
+                "explicitBounds": [0.1, 0.25, 0.5], "bucketCounts": ["0", str(count), "0", "0"],
+            })
+        _, response = request(otlp, (200,), body={"resourceMetrics": [{
+            "resource": {"attributes": [
+                {"key": key, "value": {"stringValue": value}} for key, value in attributes.items()
+            ]},
+            "scopeMetrics": [{"metrics": [{
+                "name": "http.server.request.duration", "unit": "s",
+                "histogram": {"aggregationTemporality": 2, "dataPoints": points},
+            }]}],
+        }]})
+        assert not int((response or {}).get("partialSuccess", {}).get("rejectedDataPoints", 0))
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(3, remaining))
+
+
+def signed_rollout(setup, payload, expected=(204,), signed=True):
+    body = json.dumps(payload).encode()
+    signature = hmac.digest(setup["secret"].encode(), body, "sha256").hex() if signed else "0" * 64
+    request(API + setup["path"], expected, body=body, extra_headers={
+        "X-GitHub-Event": "deployment_status", "X-Hub-Signature-256": "sha256=" + signature,
+    })
+
+
+def verify_regression(project_id, project_url, baseline):
+    _, setup = request(project_url + "/github-webhook", (200,), ADMIN, {
+        "repositoryId": 123456, "serviceKey": "checkout",
+    })
+    print("Sending baseline and release histograms to the OpenTelemetry Collector.", flush=True)
+    publish_histograms(project_id, baseline["version"], seconds=54, error_percent=2)
+    deployed_at = datetime.now(timezone.utc)
+    version = baseline["commitSha"]
+    # Native GitHub reports the SHA as its version. Reuse the commit to keep CI independent of GitHub's REST API.
+    payload = {
+        "repository": {"id": 123456, "full_name": "releaselens/ci"},
+        "deployment": {"id": 109876, "sha": version},
+        "deployment_status": {"state": "failure", "environment": "production",
+                              "created_at": deployed_at.isoformat()},
+    }
+    signed_rollout(setup, payload, (403,), signed=False)
+    signed_rollout(setup, payload)
+    assert len(request(project_url + "/deployments", (200,), ADMIN)[1]) == 1
+    payload["deployment_status"]["state"] = "success"
+    signed_rollout(setup, payload)
+    signed_rollout(setup, payload)
+    _, deployments = request(project_url + "/deployments", (200,), ADMIN)
+    assert len(deployments) == 2, deployments
+    release = deployments[0]
+    assert release["provider"] == "github-webhook" and release["version"] == version, release
+    publish_histograms(project_id, version, seconds=42, error_percent=20)
+    trace_id = publish_dependency_trace(project_id, deployed_at, version, error=True)
+
+    report_url = f"{project_url}/deployments/{release['id']}/investigation"
+    report = wait_for("versioned regression and trace investigation", lambda: ready_report(report_url), timeout=120)
+    assert report["baselineDeploymentId"] == baseline["id"], report
+    assert report["baseline"]["version"] == baseline["version"] and report["release"]["version"] == version, report
+    assert report["status"] == "COMPLETE", report
+    assert report["changes"]["relation"] == "identical", report
+    before, after = report["telemetry"]["before"], report["telemetry"]["after"]
+    assert before["version"] == baseline["version"] and after["version"] == version, report
+    assert abs(before["serverErrorRate"] - 0.02) < 0.005, report
+    assert abs(after["serverErrorRate"] - 0.20) < 0.005, report
+    assert before["p95LatencySeconds"] > 0 and after["p95LatencySeconds"] > 0, report
+    signal = report["regression"]["signals"]["serverErrorRate"]
+    assert signal["status"] == "REGRESSION_DETECTED" and signal["zScore"] > signal["criticalZ"], report
+    assert report["rootCauseAnalysis"]["status"] == "HYPOTHESES_FOUND", report
+    candidate = report["rootCauseAnalysis"]["candidates"][0]
+    assert candidate["operation"] == "reserve" and candidate["signal"] == "ERROR_SPAN", candidate
+    assert candidate["baselineTraceCount"] == 0 and candidate["releaseTraceCount"] == 1, candidate
+    assert any(int(value, 16) == int(trace_id, 16) for value in candidate["releaseTraceIds"]), candidate
+    print("Signed GitHub delivery produced a statistical regression and a Tempo-backed investigation.", flush=True)
+    return report_url
+
+
+def verify_evaluation(project_url, report_url):
     review_url = report_url + "/evaluation/1"
     verdict = {"verdict": "CONFIRMED", "note": "Reviewed in the smoke check"}
     request(review_url, (401,), body=verdict, method="PUT")
@@ -191,14 +279,15 @@ def main():
     assert len(knowledge[1]["edges"]) >= 3
     print("Kafka delivered one deployment through five evidence jobs. Tempo trace dependencies, regression, and the knowledge graph were persisted.", flush=True)
 
+    release_report_url = verify_regression(project_id, project_url, deployment)
+    verify_evaluation(project_url, release_report_url)
+
     key = f"releaselens:investigation:v1:{project_id}:{deployment_id}"
     ttl = subprocess.check_output(COMPOSE + ["exec", "-T", "redis", "redis-cli", "TTL", key], text=True, timeout=15)
     assert 0 < int(ttl) <= 300
     subprocess.run(COMPOSE + ["stop", "redis"], check=True, timeout=30)
     assert request(report_url, (200,), ADMIN)[1] == report
     print("Redis cached the completed report and PostgreSQL served it during the cache outage.", flush=True)
-
-    verify_evaluation(project_url, report_url, deployment_id)
 
     wait_for("authenticated API metrics scrape", api_is_scraped, timeout=40)
     print("Prometheus scraped the authenticated API endpoint.", flush=True)

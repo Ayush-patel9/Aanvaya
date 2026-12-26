@@ -6,6 +6,9 @@ import java.util.Map;
 import tools.jackson.databind.JsonNode;
 
 final class RegressionEngine {
+    // Upper 5% quantile of the standard normal distribution.
+    private static final double CRITICAL_Z = 1.6448536269514722;
+    private static final double MIN_EXPECTED_COUNT = 5;
     private final double minimumRequests;
     private final double errorRateIncrease;
     private final double latencyRelativeIncrease;
@@ -46,27 +49,65 @@ final class RegressionEngine {
 
         double baselineRate = measurement(before, "serverErrorRate");
         double releaseRate = measurement(after, "serverErrorRate");
-        if (!(baselineRate <= 1 && releaseRate <= 1)) {
-            return inconclusive("Server error rates are missing or invalid");
-        }
-
-        double errorDelta = difference(releaseRate, baselineRate);
-        boolean errorRegression = crosses(errorDelta, errorRateIncrease);
+        Map<String, Object> errors = errorSignal(beforeRequests, afterRequests, baselineRate, releaseRate);
         Map<String, Object> latency = latencySignal(before, after);
-        boolean latencyRegression = "REGRESSION_DETECTED".equals(latency.get("status"));
+        String errorStatus = (String) errors.get("status");
+        String latencyStatus = (String) latency.get("status");
 
         Map<String, Object> report = new LinkedHashMap<>();
-        report.put("status", decision(errorRegression || latencyRegression));
+        String result = decision("REGRESSION_DETECTED".equals(errorStatus)
+                || "REGRESSION_DETECTED".equals(latencyStatus));
+        if ("INCONCLUSIVE".equals(errorStatus) && "INCONCLUSIVE".equals(latencyStatus)) {
+            result = "INCONCLUSIVE";
+            report.put("reason", "Neither signal had enough evidence for a decision");
+        }
+        report.put("status", result);
         report.put("metric", "serverErrorRate");
-        report.put("baselineRate", baselineRate);
-        report.put("releaseRate", releaseRate);
-        report.put("absoluteIncrease", errorDelta);
+        if (baselineRate <= 1 && releaseRate <= 1) {
+            report.put("baselineRate", baselineRate);
+            report.put("releaseRate", releaseRate);
+            report.put("absoluteIncrease", difference(releaseRate, baselineRate));
+        }
         report.put("threshold", errorRateIncrease);
         report.put("minimumRequests", minimumRequests);
         report.put("beforeRequests", beforeRequests);
         report.put("afterRequests", afterRequests);
-        report.put("signals", Map.of("serverErrorRate", Map.of("status", decision(errorRegression)), "p95Latency", latency));
+        report.put("signals", Map.of("serverErrorRate", errors, "p95Latency", latency));
         return report;
+    }
+
+    private Map<String, Object> errorSignal(double beforeRequests, double afterRequests,
+            double baselineRate, double releaseRate) {
+        if (!(baselineRate <= 1 && releaseRate <= 1)) {
+            return inconclusive("Server error rates are missing or invalid");
+        }
+        Map<String, Object> signal = new LinkedHashMap<>();
+        signal.put("method", "ONE_SIDED_TWO_PROPORTION_Z_TEST");
+        signal.put("alpha", 0.05);
+        signal.put("criticalZ", CRITICAL_Z);
+        double delta = difference(releaseRate, baselineRate);
+        signal.put("absoluteIncrease", delta);
+        signal.put("minimumIncrease", errorRateIncrease);
+        double pooled = (beforeRequests * baselineRate + afterRequests * releaseRate)
+                / (beforeRequests + afterRequests);
+        double smallestExpectedCount = Math.min(beforeRequests, afterRequests) * Math.min(pooled, 1 - pooled);
+        boolean material = crosses(delta, errorRateIncrease);
+        if (smallestExpectedCount < MIN_EXPECTED_COUNT || !Double.isFinite(smallestExpectedCount)) {
+            signal.put("status", material ? "INCONCLUSIVE" : decision(false));
+            signal.put("reason", material ? "Expected counts are too small for the normal approximation"
+                    : "Observed error increase is below the configured minimum");
+            return signal;
+        }
+        double standardError = Math.sqrt(pooled * (1 - pooled) * (1 / beforeRequests + 1 / afterRequests));
+        double z = delta / standardError;
+        signal.put("zScore", z);
+        signal.put("status", decision(material && z >= CRITICAL_Z));
+        if (!material) {
+            signal.put("reason", "Observed error increase is below the configured minimum");
+        } else if (z < CRITICAL_Z) {
+            signal.put("reason", "Observed error increase did not reach statistical significance");
+        }
+        return signal;
     }
 
     private Map<String, Object> latencySignal(JsonNode before, JsonNode after) {
@@ -77,7 +118,7 @@ final class RegressionEngine {
         }
         double delta = difference(release, baseline);
         double threshold = Math.max(latencyAbsoluteIncrease, baseline * latencyRelativeIncrease);
-        return Map.of("status", decision(crosses(delta, threshold)), "baselineSeconds", baseline,
+        return Map.of("status", decision(crosses(delta, threshold)), "method", "P95_THRESHOLD", "baselineSeconds", baseline,
                 "releaseSeconds", release, "absoluteIncreaseSeconds", delta,
                 "minimumIncreaseSeconds", latencyAbsoluteIncrease, "minimumRelativeIncrease", latencyRelativeIncrease);
     }

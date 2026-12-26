@@ -123,15 +123,23 @@ function investigationDetail(state, selected) {
   if (report.status === 'NOT_QUEUED') return empty('No investigation queued', 'This release predates investigation processing.');
   const before = report.telemetry?.before;
   const after = report.telemetry?.after;
+  const errorSignal = report.regression?.signals?.serverErrorRate;
+  const latencySignal = report.regression?.signals?.p95Latency;
+  const baselineVersion = report.baseline?.version ?? before?.version;
+  const releaseVersion = report.release?.version ?? after?.version;
   const candidates = report.rootCauseAnalysis?.candidates ?? [];
   const comparison = report.changes?.compareUrl;
   return `<div class="panel-body">
       <section class="evidence"><div class="inline"><h3>Rollout signals</h3>${badge(report.regression?.status)}</div>
-        ${before && after ? `<div class="table-scroll evidence-metrics"><table><thead><tr><th>Signal</th><th>Baseline</th><th>After rollout</th></tr></thead><tbody>
+        ${before && after ? `<div class="table-scroll evidence-metrics"><table><thead><tr><th>Signal</th><th>Baseline${baselineVersion ? `<br><small>${escape(baselineVersion)}</small>` : ''}</th><th>After rollout${releaseVersion ? `<br><small>${escape(releaseVersion)}</small>` : ''}</th></tr></thead><tbody>
           <tr><td>HTTP 5xx rate</td><td>${pct(before.serverErrorRate)}</td><td>${pct(after.serverErrorRate)}</td></tr>
           <tr><td>p95 latency</td><td>${millis(before.p95LatencySeconds)}</td><td>${millis(after.p95LatencySeconds)}</td></tr>
           <tr><td>Requests</td><td>${num(before.requestCount)}</td><td>${num(after.requestCount)}</td></tr></tbody></table></div>`
-    : `<p class="muted">${escape(report.regression?.reason ?? 'No matched telemetry windows are available.')}</p>`}</section>
+    : `<p class="muted">${escape(report.telemetry?.reason ?? report.regression?.reason ?? 'No matched telemetry windows are available.')}</p>`}
+        ${errorSignal?.method === 'ONE_SIDED_TWO_PROPORTION_Z_TEST' ? `<p class="muted">HTTP 5xx ${badge(errorSignal.status)}
+          ${escape(errorSignal.reason ?? (errorSignal.zScore == null ? '' : `One-sided z = ${errorSignal.zScore.toFixed(2)} · cutoff ${errorSignal.criticalZ.toFixed(2)}`))}</p>` : ''}
+        ${latencySignal?.method === 'P95_THRESHOLD' ? `<p class="muted">p95 threshold ${badge(latencySignal.status)}</p>` : ''}
+      </section>
       <section class="evidence"><div class="inline"><h3>Ranked hypotheses</h3>${badge(report.rootCauseAnalysis?.status)}</div>
         ${candidates.length ? candidates.map((candidate, index) => `<div class="evidence">
           <h3>${index + 1}. ${escape(candidate.operation)}</h3>
