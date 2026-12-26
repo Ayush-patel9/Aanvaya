@@ -33,7 +33,7 @@ class KnowledgeWorker {
 
     private boolean indexOne() {
         var row = jdbc.sql("""
-                SELECT d.project_id, d.id AS deployment, d.service_key AS service,
+                SELECT d.project_id AS project, d.id AS deployment, d.service_key AS service,
                        d.environment_key AS environment, d.version, d.commit_sha AS sha, i.report::text AS report
                 FROM investigations i JOIN deployments d ON d.id=i.deployment_id
                 WHERE NOT EXISTS (SELECT 1 FROM knowledge_documents k WHERE k.deployment_id=d.id)
