@@ -1,6 +1,6 @@
 # Java backend pipeline
 
-GitHub Actions and signed GitHub webhooks enter through the ReleaseLens API. PostgreSQL stores the deployment and outbox record together. The API publishes the outbox event to Kafka. Three Spring Boot worker processes collect evidence and build the investigation.
+GitHub Actions and signed GitHub webhooks enter through the ReleaseLens API. PostgreSQL stores the deployment and outbox record together. The API publishes the outbox event to Kafka. Independent Spring Boot workers collect evidence, classify rollout signals, assemble reports, and index project knowledge.
 
 ```mermaid
 flowchart LR
@@ -14,8 +14,12 @@ flowchart LR
     GitHub -->|Compare commits| Changes
     Telemetry -->|Save metrics evidence| PG
     Changes -->|Save changes evidence| PG
+    PG -->|Telemetry evidence| Regression[Regression worker]
+    Regression -->|Threshold result| PG
     PG -->|Read terminal evidence| Investigation[Investigation worker]
     Investigation -->|Save report| PG
+    PG -->|Completed report| Knowledge[Knowledge worker]
+    Knowledge -->|Search documents and graph| PG
     PG -->|Read report| API
     API <-->|Cache completed report| Redis[(Redis)]
 ```
@@ -23,11 +27,13 @@ flowchart LR
 | Service | Responsibility |
 | --- | --- |
 | `api` | Owns the catalog, GitHub intake, deployment history, database migrations, Kafka publishing, and investigation reads. |
-| `telemetry-worker` | Consumes deployment events, creates the investigation run and both evidence jobs, and queries Prometheus after the observation window. |
+| `telemetry-worker` | Consumes deployment events, creates the investigation run and evidence jobs, and queries Prometheus after the observation window. |
 | `changes-worker` | Uses the baseline and deployment commit SHAs to fetch GitHub's commit comparison. Stores commit counts, up to 50 changed files, and a link to the full comparison. |
-| `investigation-worker` | Assembles available evidence into a report once both jobs have finished. |
+| `regression-worker` | Applies configurable minimum traffic and absolute 5xx-rate increase thresholds. Returns `INCONCLUSIVE` when baseline or traffic is inadequate. |
+| `investigation-worker` | Assembles telemetry, change, and regression evidence after all jobs finish. |
+| `knowledge-worker` | Persists searchable investigation documents and deployment, service, environment, and commit graph facts. |
 
-The workers run separately from the same Java 21 artifact. Each process enables its own role. PostgreSQL stores the jobs, evidence, and final reports. Redis caches final API responses for five minutes. The API can read PostgreSQL if Redis is empty or unavailable.
+The workers run separately from the same Java 21 artifact. Each process enables its own role. PostgreSQL stores jobs, evidence, reports, retrieval documents, and graph relations. Redis caches final API responses for five minutes. The API can read PostgreSQL if Redis is empty or unavailable.
 
 ## Run the stack
 
@@ -61,6 +67,10 @@ GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation
 The baseline is the latest earlier deployment for the same project, service, and environment when the run is created. Both jobs reuse that baseline. A matching Kafka redelivery reuses the existing run. Evidence requests that fail are retried before the report records that source as unavailable.
 
 ## Connect application telemetry
+
+Set `RELEASELENS_REGRESSION_MINIMUM_REQUESTS` (default `100`) and `RELEASELENS_REGRESSION_ERROR_RATE_INCREASE` (default `0.02`, an absolute two percentage point increase). This deterministic rule does not claim causality. Reports record `REGRESSION_DETECTED`, `NO_REGRESSION_DETECTED`, or `INCONCLUSIVE` with measured rates and thresholds.
+
+After report assembly, the knowledge worker indexes it in PostgreSQL full-text search and creates project-scoped deployment, service, environment, and commit nodes with deployment relations. Authenticated endpoints are `GET /api/v1/knowledge/search?projectId={uuid}&q={text}` and `GET /api/v1/knowledge/graph?projectId={uuid}`. Retrieval currently uses lexical PostgreSQL search over recorded evidence. Vector embeddings and richer trace/change graph edges remain future work.
 
 The worker reads the Prometheus counter `http_server_request_duration_seconds_count` by default. Set `RELEASELENS_REQUEST_COUNTER` if the monitored app exports a compatible counter under another name. Export HTTP response status as `http.response.status_code` and set these OpenTelemetry resource attributes.
 

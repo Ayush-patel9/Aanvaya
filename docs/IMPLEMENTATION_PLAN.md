@@ -71,10 +71,14 @@ Verification used a disposable PostgreSQL and Kafka stack. The API accepted a de
 
 A disposable Compose stack processed two releases through Kafka. The first produced a partial report because it had no baseline. The second combined Prometheus observations with a GitHub commit comparison. The API served the same report from PostgreSQL after Redis stopped.
 
-## Later milestones
+## 8. Regression and knowledge foundation
 
-- [ ] Define minimum traffic and baseline eligibility before implementing regression detection.
-- [ ] Add Tempo trace evidence. [Issue #2](https://github.com/Ayush-patel9/Aanvaya/issues/2)
+- [x] Add a durable regression evidence job with minimum traffic and absolute 5xx increase thresholds.
+- [x] Assemble the regression result into reports and preserve `INCONCLUSIVE` when evidence is insufficient.
+- [x] Persist searchable investigation documents and a project-scoped deployment/service/environment/commit graph.
+- [x] Expose authenticated PostgreSQL full-text retrieval and graph read endpoints.
+- [ ] Add vector embeddings and semantic retrieval after selecting an embedding provider and retention policy.
+- [ ] Add Tempo trace evidence and ranked trace-operation hypotheses. [Issue #2](https://github.com/Ayush-patel9/Aanvaya/issues/2)
 - [ ] Add developer feedback to the evidence workflow.
 - [ ] Backfill deployments recorded before the outbox migration. [Issue #3](https://github.com/Ayush-patel9/Aanvaya/issues/3)
 - [ ] Define operator identities and project roles. [Issue #4](https://github.com/Ayush-patel9/Aanvaya/issues/4)

@@ -33,3 +33,5 @@ releaselens:
     request-counter: ${RELEASELENS_REQUEST_COUNTER:http_server_request_duration_seconds_count}
     github-api-url: ${RELEASELENS_GITHUB_API_URL:https://api.github.com}
     github-token: ${RELEASELENS_GITHUB_READ_TOKEN:}
+    minimum-requests: ${RELEASELENS_REGRESSION_MINIMUM_REQUESTS:100}
+    error-rate-increase: ${RELEASELENS_REGRESSION_ERROR_RATE_INCREASE:0.02}

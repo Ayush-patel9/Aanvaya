@@ -69,3 +69,17 @@ services:
     environment:
       <<: *worker-environment
       RELEASELENS_PIPELINE_ROLE: investigation
+
+  regression-worker:
+    <<: *worker
+    environment:
+      <<: *worker-environment
+      RELEASELENS_PIPELINE_ROLE: regression
+      RELEASELENS_REGRESSION_MINIMUM_REQUESTS: ${RELEASELENS_REGRESSION_MINIMUM_REQUESTS:-100}
+      RELEASELENS_REGRESSION_ERROR_RATE_INCREASE: ${RELEASELENS_REGRESSION_ERROR_RATE_INCREASE:-0.02}
+
+  knowledge-worker:
+    <<: *worker
+    environment:
+      <<: *worker-environment
+      RELEASELENS_PIPELINE_ROLE: knowledge

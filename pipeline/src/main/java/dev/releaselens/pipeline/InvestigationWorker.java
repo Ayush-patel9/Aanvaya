@@ -25,12 +25,14 @@ class InvestigationWorker {
                                     AND c.result->>'status' = 'COLLECTED' THEN 'COMPLETE' ELSE 'PARTIAL' END,
                     'telemetry', t.result,
                     'changes', c.result,
+                    'regression', g.result,
                     'completedAt', clock_timestamp()
                 )
                 FROM pipeline_runs r
                 JOIN pipeline_evidence t ON t.deployment_id = r.deployment_id AND t.kind = 'telemetry'
                 JOIN pipeline_evidence c ON c.deployment_id = r.deployment_id AND c.kind = 'changes'
-                WHERE t.result IS NOT NULL AND c.result IS NOT NULL AND NOT EXISTS (
+                JOIN pipeline_evidence g ON g.deployment_id = r.deployment_id AND g.kind = 'regression'
+                WHERE t.result IS NOT NULL AND c.result IS NOT NULL AND g.result IS NOT NULL AND NOT EXISTS (
                     SELECT 1 FROM investigations i WHERE i.deployment_id = r.deployment_id
                 )
                 ORDER BY r.deployment_id LIMIT 100
