@@ -1,5 +1,7 @@
 # ReleaseLens
 
+[![Backend CI](https://github.com/Ayush-patel9/Aanvaya/actions/workflows/backend.yml/badge.svg)](https://github.com/Ayush-patel9/Aanvaya/actions/workflows/backend.yml) [![Latest release](https://img.shields.io/github/v/release/Ayush-patel9/Aanvaya)](https://github.com/Ayush-patel9/Aanvaya/releases/latest)
+
 ReleaseLens records successful deployments and exposes a release history for each project. The backend is a single Java 21 and Spring Boot API backed by PostgreSQL. See the [high-level design](docs/HLD.md) and [implementation plan](docs/IMPLEMENTATION_PLAN.md) for the service boundaries and remaining work.
 
 The [integration guide](docs/INTEGRATIONS.md) covers GitHub webhooks, the reusable GitHub Actions workflow, credentials, and the local OpenTelemetry and Prometheus stack.
@@ -62,7 +64,7 @@ For an initialized native cluster, use the same `pg_ctl ... start` command when 
 
 ```sh
 mvn -f backend/pom.xml package
-java -jar backend/target/releaselens-api-0.1.0-SNAPSHOT.jar
+java -jar backend/target/releaselens-api-0.1.0.jar
 ```
 
 Flyway applies the [initial migration](backend/src/main/resources/db/migration/V1__release_catalog.sql) on startup. The API binds to loopback by default. Check readiness from a second terminal.
@@ -126,8 +128,6 @@ curl --silent --show-error --fail-with-body --connect-timeout 5 --max-time 15 \
 The first submission returns `201` with a `Location` header. A matching retry returns `200` and the same deployment ID. For replay comparison the API normalizes repository and commit casing and stores rollout timestamps in UTC at microsecond precision. Reusing a rollout ID with changed metadata for the same target returns `409`. Resolve conflicts before retrying. Invalid fields return `400`, missing or invalid credentials return `401`, and an unregistered target returns `404`.
 
 The intake endpoint accepts the JSON contract above. A GitHub-hosted runner would need a reachable HTTPS endpoint. For local development, use the loopback API from the same machine.
-
-hi everyone
 
 ## Release console
 

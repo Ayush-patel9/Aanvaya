@@ -1,4 +1,4 @@
-import { deploymentStatus, escape } from './views.js';
+import { escape, releaseActivity } from './views.js';
 import { icon } from './icons.js';
 
 function canvasContext(canvas, width, height) {
@@ -13,19 +13,8 @@ function canvasContext(canvas, width, height) {
 export function activityChart(canvas, state) {
   const wrapper = canvas.parentElement;
   const tooltip = wrapper.querySelector('.chart-tooltip');
-  const days = Array.from({ length: state.days }, (_, i) => {
-    const date = new Date();
-    date.setDate(date.getDate() - (state.days - 1 - i));
-    date.setHours(0, 0, 0, 0);
-    return { date, deployments: 0, regressions: 0 };
-  });
-  const byDay = new Map(days.map(d => [d.date.toDateString(), d]));
-  for (const deployment of state.deployments) {
-    const day = byDay.get(new Date(deployment.deployedAt).toDateString());
-    if (!day) continue;
-    day.deployments++;
-    if (deploymentStatus(state, deployment) === 'REGRESSION_DETECTED') day.regressions++;
-  }
+  const { days } = releaseActivity(state);
+  const dateLabel = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
   const width = wrapper.clientWidth;
   const height = wrapper.clientHeight;
   const ctx = canvasContext(canvas, width, height);
@@ -74,7 +63,7 @@ export function activityChart(canvas, state) {
       if (index % Math.max(1, Math.ceil(days.length / Math.floor(Math.max(4, width / 60)))) === 0) {
         ctx.fillStyle = '#9da5b8';
         ctx.textAlign = 'center';
-        ctx.fillText(day.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), x(index), bottom + 15);
+        ctx.fillText(dateLabel.format(day.date), x(index), bottom + 15);
       }
     });
     if (hovered >= 0) {
@@ -93,7 +82,7 @@ export function activityChart(canvas, state) {
     tooltip.style.display = hovered === -1 ? 'none' : 'block';
     if (hovered >= 0) {
       const day = days[hovered];
-      tooltip.textContent = `${day.deployments} deployed · ${day.regressions} flagged`;
+      tooltip.textContent = `${dateLabel.format(day.date)} · ${day.deployments} deployed · ${day.regressions} flagged`;
       tooltip.style.left = Math.max(0, Math.min(width - tooltip.offsetWidth, x(hovered) + 8)) + 'px';
       tooltip.style.top = Math.max(0, Math.min(height - tooltip.offsetHeight, event.offsetY - 30)) + 'px';
     }
@@ -108,7 +97,11 @@ export function dependencyGraph(stage, graph, selected) {
   const edges = graph.edges;
   // A bounded three-column layout stays legible even when dependencies contain cycles.
   const incoming = new Set(edges.map(edge => edge.target));
-  const outgoing = new Set(edges.map(edge => edge.source));
+  const outgoing = new Map();
+  for (const { source, target } of edges) {
+    if (!outgoing.has(source)) outgoing.set(source, new Set());
+    outgoing.get(source).add(target);
+  }
   const columns = [nodes.filter(n => !incoming.has(n)), nodes.filter(n => incoming.has(n) && outgoing.has(n)),
     nodes.filter(n => !outgoing.has(n))];
   const activeColumns = columns.filter(column => column.length);
@@ -142,15 +135,19 @@ export function dependencyGraph(stage, graph, selected) {
     const to = start.x === end.x ? end.x + 72 : end.x - direction * 72;
     const bend = Math.max(37, Math.abs(to - from) * .52);
     const last = start.x === end.x ? to + bend : to - direction * bend;
+    const reciprocal = outgoing.get(edge.target)?.has(edge.source);
+    const offset = reciprocal ? (edge.source < edge.target ? -9 : 9) : 0;
+    const startY = start.y + offset;
+    const endY = end.y + offset;
     const active = selected && [edge.source, edge.target].includes(selected);
     ctx.strokeStyle = active ? '#bef581' : selected ? '#3b4258' : '#8595bd';
     ctx.lineWidth = active ? 2 : 1.25;
     ctx.beginPath();
-    ctx.moveTo(from, start.y);
-    ctx.bezierCurveTo(from + direction * bend, start.y, last, end.y, to, end.y);
-    ctx.lineTo(to + Math.sign(last - to) * 7, end.y - 4);
-    ctx.moveTo(to, end.y);
-    ctx.lineTo(to + Math.sign(last - to) * 7, end.y + 4);
+    ctx.moveTo(from, startY);
+    ctx.bezierCurveTo(from + direction * bend, startY, last, endY, to, endY);
+    ctx.lineTo(to + Math.sign(last - to) * 7, endY - 4);
+    ctx.moveTo(to, endY);
+    ctx.lineTo(to + Math.sign(last - to) * 7, endY + 4);
     ctx.stroke();
   }
 }

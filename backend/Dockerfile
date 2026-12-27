@@ -6,6 +6,6 @@ RUN mvn -B -ntp -DskipTests package
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
-COPY --from=build /workspace/target/releaselens-api-0.1.0-SNAPSHOT.jar ./releaselens.jar
+COPY --from=build /workspace/target/releaselens-api-0.1.0.jar ./releaselens.jar
 USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/releaselens.jar"]

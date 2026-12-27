@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { escape, route, deploymentResults, deploymentStatus, investigations, overview, pages } from '../../backend/src/main/resources/static/console/views.js';
 import { sampleProject, sampleDeployments, sampleSummaries } from '../../backend/src/main/resources/static/console/sample.js';
 import { client } from '../../backend/src/main/resources/static/console/api.js';
+import { dependencyGraph } from '../../backend/src/main/resources/static/console/graphics.js';
 
 function workspace() {
   return { project: sampleProject, deployments: sampleDeployments,
@@ -40,6 +41,46 @@ test('overview and status tolerate missing investigation summaries', () => {
   state.summaries.clear();
   assert.equal(deploymentStatus(state, state.deployments[0]), null);
   assert.match(overview(state), /Release overview/);
+});
+
+test('overview shows daily counts and excludes deployments beyond its calendar window', () => {
+  const state = workspace();
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  state.deployments = [
+    { id: 'today', serviceKey: 'checkout', version: 'v1', deployedAt: new Date().toISOString() },
+    { id: 'tomorrow', serviceKey: 'checkout', version: 'v2', deployedAt: tomorrow.toISOString() },
+  ];
+  state.summaries = new Map([['today', { regressionStatus: 'REGRESSION_DETECTED' }]]);
+  const html = overview(state);
+  assert.match(html, /<summary>Daily deployment counts<\/summary>/);
+  assert.equal((html.match(/<th scope="row">/g) ?? []).length, 7);
+  assert.match(html, /<td>1<\/td>\s*<td>1<\/td>/);
+  assert.doesNotMatch(html, /investigations\/tomorrow/);
+});
+
+test('dependency graph draws separate paths for calls in both directions', () => {
+  const originalWindow = globalThis.window;
+  const paths = [];
+  const context = {
+    scale() {}, beginPath() {}, lineTo() {}, moveTo() {}, stroke() {},
+    bezierCurveTo(...points) { paths.push(points); },
+  };
+  const stage = {
+    style: {}, parentElement: { clientWidth: 600 },
+    querySelector: () => ({ getContext: () => context }),
+    querySelectorAll: () => [], insertAdjacentHTML() {},
+  };
+  try {
+    globalThis.window = { devicePixelRatio: 1 };
+    dependencyGraph(stage, { nodes: ['checkout', 'inventory'], edges: [
+      { source: 'checkout', target: 'inventory' }, { source: 'inventory', target: 'checkout' },
+    ] });
+    assert.equal(paths.length, 2);
+    assert.notDeepEqual(paths[0].slice(0, 4), [...paths[1].slice(2, 4), ...paths[1].slice(0, 2)]);
+  } finally {
+    globalThis.window = originalWindow;
+  }
 });
 
 test('investigation shows the compared versions and statistical decision', () => {

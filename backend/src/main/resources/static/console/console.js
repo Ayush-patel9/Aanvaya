@@ -51,6 +51,7 @@ function sampleEvaluation() {
 }
 
 function render() {
+  const dailyCountsOpen = app.querySelector('.activity-details')?.open;
   const page = locationRoute();
   const selected = selectedDeployment(page);
   const current = pages[page.view][0];
@@ -81,6 +82,7 @@ function render() {
       <main id="main" class="content" tabindex="-1"><div class="page-enter">
       ${state.workspaceError ? `<div class="notice" role="alert">${escape(state.workspaceError)}</div>` : ''}${content}
       </div></main></div></div>`;
+  if (dailyCountsOpen) app.querySelector('.activity-details')?.setAttribute('open', '');
   draw();
 }
 

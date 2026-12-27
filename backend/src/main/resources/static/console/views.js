@@ -56,12 +56,42 @@ function releaseTable(state, releases, foot = '', showEnvironment = true) {
     </tbody></table></div>${foot ? `<div class="table-footer">${escape(foot)}</div>` : ''}`;
 }
 
+export function releaseActivity(state) {
+  const today = new Date();
+  const days = Array.from({ length: state.days }, (_, index) => {
+    const date = new Date(today);
+    date.setDate(today.getDate() - (state.days - 1 - index));
+    date.setHours(0, 0, 0, 0);
+    return { date, deployments: 0, regressions: 0 };
+  });
+  const byDay = new Map(days.map(day => [day.date.toDateString(), day]));
+  const recent = [];
+  const regressions = [];
+  for (const deployment of state.deployments) {
+    const day = byDay.get(new Date(deployment.deployedAt).toDateString());
+    if (!day) continue;
+    day.deployments++;
+    recent.push(deployment);
+    if (deploymentStatus(state, deployment) === 'REGRESSION_DETECTED') {
+      day.regressions++;
+      regressions.push(deployment);
+    }
+  }
+  return { days, recent, regressions };
+}
+
+function dailyCounts(days) {
+  const dateLabel = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  return `<details class="activity-details"><summary>Daily deployment counts</summary>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Daily counts table"><table>
+    <thead><tr><th scope="col">Date</th><th scope="col">Deployments</th><th scope="col">Regressions</th></tr></thead>
+    <tbody>${[...days].reverse().map(day => `<tr><th scope="row">${escape(dateLabel.format(day.date))}</th>
+      <td>${num(day.deployments)}</td><td>${num(day.regressions)}</td></tr>`).join('')}</tbody></table></div>
+    </details>`;
+}
+
 export function overview(state) {
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - state.days + 1);
-  cutoff.setHours(0, 0, 0, 0);
-  const recent = state.deployments.filter(d => new Date(d.deployedAt) >= cutoff);
-  const regressions = recent.filter(d => deploymentStatus(state, d) === 'REGRESSION_DETECTED');
+  const { days, recent, regressions } = releaseActivity(state);
   const finished = recent.filter(d => ['COMPLETE', 'PARTIAL'].includes(state.summaries.get(d.id)?.status));
   const services = new Set(recent.map(d => d.serviceKey));
   const windowSelect = `<label class="inline"><span class="sr-only">Time period</span><select id="period"><option value="7" ${state.days === 7 ? 'selected' : ''}>Last 7 days</option><option value="14" ${state.days === 14 ? 'selected' : ''}>Last 14 days</option><option value="30" ${state.days === 30 ? 'selected' : ''}>Last 30 days</option></select></label>`;
@@ -75,7 +105,8 @@ export function overview(state) {
     <div class="dashboard-grid">
       <section class="panel">
         ${panelHead('Release activity', 'Deployments and regressions by day', '<div class="legend"><span><i class="dot"></i> Deployments</span><span><i class="dot regression-dot"></i> Regressions</span></div>')}
-        <div class="chart-wrap"><canvas class="chart" aria-label="Deployment activity over time"></canvas><div class="chart-tooltip"></div></div>
+        <div class="chart-wrap" aria-hidden="true"><canvas class="chart"></canvas><div class="chart-tooltip"></div></div>
+        ${dailyCounts(days)}
       </section>
       <section class="panel">${panelHead('Needs attention', 'Regressions in this period', `<a class="btn ghost" href="${route('investigations')}">${icon('arrow', 16)}<span class="sr-only">Investigations</span></a>`)}
         <div class="signal-list">${regressions.length ? regressions.slice(0, 4).map(d => `<a class="signal" href="${route('investigations', d.id)}">

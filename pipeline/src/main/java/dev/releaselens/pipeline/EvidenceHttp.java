@@ -52,7 +52,10 @@ class EvidenceHttp {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Evidence request interrupted", interrupted);
         } catch (ExecutionException failure) {
-            if (failure.getCause() instanceof Unavailable unavailable) throw unavailable;
+            // HttpClient can wrap a body subscriber's failure in an IOException.
+            for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
+                if (cause instanceof Unavailable unavailable) throw unavailable;
+            }
             throw new Unavailable("Upstream request failed");
         } catch (TimeoutException timeout) {
             throw new Unavailable("Upstream request timed out");

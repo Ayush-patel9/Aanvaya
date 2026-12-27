@@ -33,6 +33,36 @@ jobs:
         run: |
           bash -n scripts/pipeline-smoke.sh
           python3 -c "import ast, pathlib; ast.parse(pathlib.Path('scripts/verify-pipeline.py').read_text())"
+      - name: Validate release versions
+        run: |
+          python3 - <<'PYTHON'
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          namespace = {"m": "http://maven.apache.org/POM/4.0.0"}
+          def version(pom):
+              return ET.parse(pom).findtext("m:version", namespaces=namespace)
+
+          expected = version("pom.xml")
+          for module in ("backend", "pipeline"):
+              actual = version(f"{module}/pom.xml")
+              if actual != expected:
+                  raise SystemExit(f"{module}/pom.xml has version {actual}, expected {expected}")
+              artifact = ET.parse(f"{module}/pom.xml").findtext("m:artifactId", namespaces=namespace)
+              dockerfile = pathlib.Path(module, "Dockerfile").read_text()
+              if f"/target/{artifact}-{expected}.jar " not in dockerfile:
+                  raise SystemExit(f"{module}/Dockerfile must copy {artifact}-{expected}.jar")
+          PYTHON
+      - name: Validate Compose configurations
+        env:
+          POSTGRES_PASSWORD: ci-config-only
+          RELEASELENS_ADMIN_TOKEN: ci-config-only
+          RELEASELENS_METRICS_TOKEN: ci-config-only
+        run: |
+          docker compose --env-file .env.example -f compose.yaml config --quiet
+          docker compose --env-file .env.example -f compose.kafka.yaml config --quiet
+          docker compose --env-file .env.example -f compose.yaml -f compose.observability.yaml config --quiet
+          docker compose --env-file .env.example -f compose.yaml -f compose.observability.yaml -f compose.kafka.yaml -f compose.pipeline.yaml config --quiet
       - name: Check whitespace
         run: git show --format= --check HEAD
 
