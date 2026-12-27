@@ -1,24 +1,63 @@
-export function client(token) {
+function readCookie(name) {
+  if (typeof document === 'undefined' || !document.cookie) return '';
+  const prefix = name + '=';
+  for (const part of document.cookie.split(';')) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      return decodeURIComponent(trimmed.slice(prefix.length));
+    }
+  }
+  return '';
+}
+
+export function client(token = '') {
   async function request(path, options = {}) {
     const { body, method = 'GET', signal } = options;
+    const headers = {
+      Accept: 'application/json',
+      ...(token && { Authorization: `Bearer ${token}` }),
+      ...(body && { 'Content-Type': 'application/json' }),
+    };
+    if (!token && method !== 'GET' && method !== 'HEAD') {
+      const xsrf = readCookie('XSRF-TOKEN');
+      if (xsrf) headers['X-XSRF-TOKEN'] = xsrf;
+    }
     const res = await fetch('/api/v1' + path, {
-      method, signal, cache: 'no-store',
-      headers: { Accept: 'application/json', Authorization: `Bearer ${token}`,
-        ...(body && { 'Content-Type': 'application/json' }) },
+      method, signal, cache: 'no-store', credentials: 'same-origin',
+      headers,
       body: body ? JSON.stringify(body) : undefined,
     });
     if (!res.ok) {
-      const error = new Error(res.status === 401 || res.status === 403
-        ? 'This workspace requires a valid administrator token.'
-        : `Aanvaya could not complete this request (HTTP ${res.status}).`);
+      let detail = '';
+      try {
+        const problem = await res.json();
+        detail = problem?.detail || '';
+      } catch {}
+      const error = new Error(
+        res.status === 429
+          ? (detail || 'Too many requests. Please wait a moment and try again.')
+          : res.status === 401 || res.status === 403
+            ? (detail || 'Authentication or permission required for this action.')
+            : (detail || `Aanvaya could not complete this request (HTTP ${res.status}).`));
       error.status = res.status;
       throw error;
     }
+    if (res.status === 204) return null;
     const items = await res.json();
     return options.page ? { items, more: res.headers.get('X-Has-More') === 'true' } : items;
   }
   const investigation = (project, id) => `/projects/${project}/deployments/${id}/investigation`;
   return {
+    bootstrapStatus: () => request('/auth/bootstrap-status'),
+    bootstrap: (username, password) => request('/auth/bootstrap', { method: 'POST', body: { username, password } }),
+    login: (username, password) => request('/auth/login', { method: 'POST', body: { username, password } }),
+    logout: () => request('/auth/logout', { method: 'POST' }),
+    me: () => request('/auth/me'),
+    apiKeys: () => request('/api-keys'),
+    createApiKey: (name, role, expiresInDays) => request('/api-keys', {
+      method: 'POST', body: { name, role, ...(expiresInDays ? { expiresInDays } : {}) },
+    }),
+    revokeApiKey: id => request(`/api-keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     projects: signal => request('/projects?limit=100', { signal }),
     settings: () => request('/console/settings'),
     workspace: async (project, signal) => {

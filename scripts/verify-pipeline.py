@@ -59,7 +59,7 @@ def wait_for(description, check, timeout=90):
             result = check()
             if result:
                 return result
-        except (URLError, TimeoutError):
+        except (URLError, TimeoutError, subprocess.TimeoutExpired):
             pass
         time.sleep(1)
     raise AssertionError(f"Timed out waiting for {description}")
@@ -74,7 +74,7 @@ def telemetry_subscribed():
     result = subprocess.run(COMPOSE + [
         "exec", "-T", "kafka", "/opt/kafka/bin/kafka-consumer-groups.sh", "--bootstrap-server", "kafka:29092",
         "--describe", "--group", "releaselens-pipeline-v1", "--members", "--verbose",
-    ], capture_output=True, text=True, timeout=15)
+    ], capture_output=True, text=True, timeout=30)
     topic = os.environ.get("RELEASELENS_DEPLOYMENTS_TOPIC", "releaselens.deployments.v1")
     return result.returncode == 0 and any(topic + separator in result.stdout for separator in (":", "("))
 
