@@ -70,6 +70,15 @@ def ready_report(url):
     return report if status == 200 else None
 
 
+def telemetry_subscribed():
+    result = subprocess.run(COMPOSE + [
+        "exec", "-T", "kafka", "/opt/kafka/bin/kafka-consumer-groups.sh", "--bootstrap-server", "kafka:29092",
+        "--describe", "--group", "releaselens-pipeline-v1", "--members", "--verbose",
+    ], capture_output=True, text=True, timeout=15)
+    topic = os.environ.get("RELEASELENS_DEPLOYMENTS_TOPIC", "releaselens.deployments.v1")
+    return result.returncode == 0 and any(topic + separator in result.stdout for separator in (":", "("))
+
+
 def verify_brotli(url, token=None):
     headers = {"Authorization": "Bearer " + token} if token else {}
     with urlopen(Request(url, headers={**headers, "Accept-Encoding": "br"}), timeout=10) as compressed:
@@ -503,6 +512,7 @@ def main():
         "externalDeploymentId": "ci-deployment", "version": "v1", "commitSha": "a" * 40,
         "deployedAt": deployed_at.isoformat(),
     }
+    wait_for("telemetry worker subscription before Kafka outage", telemetry_subscribed)
     subprocess.run(COMPOSE + ["stop", "kafka"], check=True, timeout=45)
     try:
         _, deployment = request(intake, (201,), project["ingestionToken"], release)

@@ -55,6 +55,8 @@ docker compose -f compose.yaml -f compose.observability.yaml \
 
 The pipeline overlay enables outbox publishing and the Redis cache. It starts Redis on the Compose network and starts the workers after the API finishes its database migrations. The API remains on the loopback port set by `RELEASELENS_PORT`.
 
+Compose restarts the telemetry worker if Kafka is temporarily unavailable while the consumer starts. During a broker outage, the API can still record deployments and their outbox entries. The publisher retries after Kafka returns.
+
 For private repositories, set `RELEASELENS_GITHUB_READ_TOKEN` to a credential with read access to repository contents. The workflow's ingestion token and the webhook signing secret are separate credentials. [GitHub commit comparison API](https://docs.github.com/en/rest/commits/commits#compare-two-commits)
 
 ## Read an investigation
