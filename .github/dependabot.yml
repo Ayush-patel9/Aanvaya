@@ -2,17 +2,20 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
   - package-ecosystem: maven
     directories:
       - /backend
       - /pipeline
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
   - package-ecosystem: docker
     directories:
       - /backend
       - /pipeline
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly

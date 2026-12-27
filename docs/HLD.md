@@ -2,13 +2,13 @@
 
 ReleaseLens connects production behavior to the deployment that preceded it. Developers should be able to see what shipped, compare behavior around a release, and follow the evidence behind a suspected cause.
 
-The first milestone provides a durable deployment history. A project administrator registers a GitHub repository, its services, and its environments. A deployment job submits the release metadata after a successful rollout. ReleaseLens records it in PostgreSQL and exposes it through the API.
+The core API provides a durable deployment history. A project administrator registers a GitHub repository, its services, and its environments. A deployment job submits the release metadata after a successful rollout. ReleaseLens records it in PostgreSQL and exposes it through the API.
 
 ## System boundaries
 
 | Component | Responsibility | Delivery |
 | --- | --- | --- |
-| ReleaseLens core API | Own projects, services, environments, deployment intake, and release history | First milestone, one Java 21 and Spring Boot deployable |
+| ReleaseLens core API | Own projects, services, environments, deployment intake, and release history | Java 21 and Spring Boot API |
 | PostgreSQL | Persist releases, pending work, evidence, and investigations | Shared local database |
 | Redis | Cache finished investigation responses | Optional read cache in the pipeline stack |
 | GitHub and GitHub Actions | Supply the repository, commit, release identity, and rollout timestamp | Signed deployment webhooks and reusable reporting workflow |
@@ -19,12 +19,12 @@ The first milestone provides a durable deployment history. A project administrat
 | Telemetry worker | Consume deployments, schedule evidence jobs, and compare HTTP request and 5xx counts in Prometheus | Spring Boot worker |
 | Changes worker | Compare baseline and deployment commits in GitHub and store changed files and a source link | Spring Boot worker |
 | Investigation worker | Assemble terminal evidence into a persisted report | Spring Boot worker |
-| Regression worker | Classify configured before/after 5xx-rate changes when traffic is sufficient | Spring Boot worker |
+| Regression worker | Evaluate 5xx increases and p95 latency against the rules captured for each run | Spring Boot worker |
 | RCA worker | Rank operations with increased sampled error or slow spans after a detected regression | Spring Boot worker |
 | Dependency worker | Materialize observed service calls from Tempo traces into each investigation | Spring Boot worker |
 | Knowledge worker | Index reports for lexical retrieval and materialize deployment relationships | Spring Boot worker |
 | Kafka | Deliver versioned deployment events to asynchronous consumers | Opt-in local broker and transactional outbox publisher |
-| Developer interface | Display releases, comparisons, investigations, and confirmation feedback | Later client of the core API |
+| Developer interface | Display releases, comparisons, investigations, and confirmation feedback | Same-origin console served by the core API |
 
 The core API owns ingestion and release history. The workers run independently and coordinate through persisted jobs. The telemetry worker acknowledges Kafka events after PostgreSQL creates the pipeline run and its jobs. The API serves finished investigations through a cache with a PostgreSQL fallback. See the [Java pipeline guide](PIPELINE.md).
 
@@ -59,15 +59,15 @@ Deployment time comes from the provider and is stored separately from ingestion 
 
 ## Access and data ownership
 
-The core API owns its PostgreSQL schema. One configured administrator credential can manage the catalog and read release history in the first milestone. Each project has a separate, rotatable ingestion credential that only writes deployment metadata for that project. PostgreSQL stores a digest of the ingestion credential. The first milestone is intended for local or trusted single-operator use. Public or multi-user operation requires an explicit identity, authorization, and ingress design.
+The core API owns its PostgreSQL schema. One configured administrator credential can manage the catalog, read investigations, and record hypothesis reviews. Each project has a separate, rotatable ingestion credential that only writes deployment metadata for that project. PostgreSQL stores a digest of the ingestion credential. The current access model is intended for local or trusted single-operator use. Public or multi-user operation requires an explicit identity, authorization, and ingress design.
 
 GitHub webhooks authenticate with a project secret and bind to the registered repository identity and mapped service. The API uses a dedicated credential for the Prometheus scrape and stores webhook rotation nonces in PostgreSQL. The [integration guide](INTEGRATIONS.md) describes how to configure each caller.
 
 Prometheus and Tempo own raw telemetry. GitHub owns source history. PostgreSQL stores structured evidence and references to source data. Metrics queries match the monitored project, service, environment, and release.
 
-## Follow-on workflow
+## Investigation workflow
 
-The current pipeline reports observed request counts, server error rates, commit changes, and a threshold-based regression result. PostgreSQL full-text search and a project-scoped deployment graph provide the first knowledge retrieval layer. The RCA worker links ranked hypotheses to sampled Tempo traces. Semantic embeddings remain planned.
+The pipeline compares request counts, 5xx error rates, and p95 latency around a deployment. It combines those signals with commit changes and trace evidence. Optional integrations generate an Ollama brief or create a GitHub issue after operator confirmation. PostgreSQL full-text search and a project-scoped deployment graph provide the first knowledge retrieval layer. The RCA worker links ranked hypotheses to sampled Tempo traces. Semantic embeddings remain planned.
 
 The Kafka publisher delivers new deployments from the transactional outbox. The telemetry worker deduplicates by the deployment UUID in PostgreSQL. See the [Kafka event contract and local setup](KAFKA.md).
 

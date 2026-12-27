@@ -84,3 +84,14 @@ A disposable Compose stack processed two releases through Kafka. The first produ
 - [ ] Backfill deployments recorded before the outbox migration. [Issue #3](https://github.com/Ayush-patel9/Aanvaya/issues/3)
 - [ ] Define operator identities and project roles. [Issue #4](https://github.com/Ayush-patel9/Aanvaya/issues/4)
 - [ ] Define TLS termination, backup/restore, and production ingress limits before an external rollout.
+
+
+## 9. Release console and advanced investigations
+
+- [x] Serve a same-origin console with a sample workspace, deployment history, investigation evidence, dependency graphs, and evaluation metrics.
+- [x] Compare 5xx rates using a two-proportion test and evaluate p95 latency against project rules.
+- [x] Record Kafka receipts and link earlier confirmed incidents for the same deployment target.
+- [x] Support optional Ollama briefs, XGBoost ranking, and operator-confirmed GitHub issue creation.
+- [x] Publish separate API and pipeline packages in versioned GitHub releases.
+
+See the [investigation and operator guide](PIPELINE.md) for configuration and troubleshooting.

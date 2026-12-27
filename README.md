@@ -2,15 +2,32 @@
 
 [![Backend CI](https://github.com/Ayush-patel9/Aanvaya/actions/workflows/backend.yml/badge.svg)](https://github.com/Ayush-patel9/Aanvaya/actions/workflows/backend.yml) [![Latest release](https://img.shields.io/github/v/release/Ayush-patel9/Aanvaya)](https://github.com/Ayush-patel9/Aanvaya/releases/latest)
 
-ReleaseLens records successful deployments and exposes a release history for each project. The backend is a single Java 21 and Spring Boot API backed by PostgreSQL. See the [high-level design](docs/HLD.md) and [implementation plan](docs/IMPLEMENTATION_PLAN.md) for the service boundaries and remaining work.
+ReleaseLens connects successful GitHub deployments to the metrics, traces, and code changes that followed them. Use the console to see what shipped, identify rollout regressions, and review evidence for suspected causes.
 
-The [integration guide](docs/INTEGRATIONS.md) covers GitHub webhooks, the reusable GitHub Actions workflow, credentials, and the local OpenTelemetry and Prometheus stack.
+```mermaid
+flowchart LR
+    GitHub["GitHub webhook or CI"] --> API["ReleaseLens API"]
+    API --> Postgres[("PostgreSQL<br/>Release history and outbox")]
+    Postgres --> Kafka["Kafka deployment events"]
+    Kafka --> Workers["Evidence workers"]
+    Sources["Prometheus, Tempo, and GitHub"] --> Workers
+    Workers --> Reports[("Persisted investigations")]
+    Reports --> API
+    API --> Console["Release console"]
+```
 
-The [Kafka guide](docs/KAFKA.md) describes the deployment event contract, the transactional outbox, and how to enable the local broker and publisher.
+Start with the core API and PostgreSQL to record releases. Enable the pipeline stack to collect evidence and score regressions. The console opens with a sample workspace, so you can explore it before connecting a live project.
 
-The [backend pipeline guide](docs/PIPELINE.md) covers the Java evidence workers, Redis, and the investigation API.
+| Guide | Use it to |
+| --- | --- |
+| [System design](docs/HLD.md) | Understand service boundaries, data ownership, and deployment intake |
+| [GitHub and observability](docs/INTEGRATIONS.md) | Configure webhooks, CI reporting, credentials, and application telemetry |
+| [Kafka event contract](docs/KAFKA.md) | Understand outbox delivery, replay, and event fields |
+| [Investigation pipeline](docs/PIPELINE.md) | Run the workers, read reports, and troubleshoot missing evidence |
+| [Implementation plan](docs/IMPLEMENTATION_PLAN.md) | Track shipped capabilities and remaining work |
+| [Maintainer guide](CONTRIBUTING.md) | Run checks and update the protected branch |
 
-See the [contributing guide](CONTRIBUTING.md) for local checks and the pull request workflow.
+Download the API and worker JARs from the [latest release](https://github.com/Ayush-patel9/Aanvaya/releases/latest), or build both from source with `mvn -B -ntp verify`.
 
 ## Run locally
 
@@ -67,7 +84,7 @@ mvn -f backend/pom.xml package
 java -jar backend/target/releaselens-api-0.1.0.jar
 ```
 
-Flyway applies the [initial migration](backend/src/main/resources/db/migration/V1__release_catalog.sql) on startup. The API binds to loopback by default. Check readiness from a second terminal.
+Flyway applies the [versioned database migrations](backend/src/main/resources/db/migration) on startup. The API binds to loopback by default. Check readiness from a second terminal.
 
 ```sh
 curl -fsS "http://127.0.0.1:${RELEASELENS_PORT:-8080}/actuator/health/readiness"

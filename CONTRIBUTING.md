@@ -24,4 +24,17 @@ Run the console tests with Node.js 22 or newer.
 node --test tests/console/*.test.mjs
 ```
 
-GitHub runs the console tests, script checks, Java build and pipeline smoke check on pull requests and pushes to `main`. Record the relevant verification and link the issue in your pull request.
+## Update the protected branch
+
+GitHub runs the console checks, Java 21 build, and pipeline smoke test on `main`, maintenance branch pushes, and pull requests. The console and Java 21 checks must pass on the exact commit you push to `main`. Force pushes and deletion of `main` are disabled.
+
+Create a branch such as `maintenance/update-docs` from current `main`. Commit the change there and push the branch to GitHub. After its checks pass, fast-forward `main` from the same tested commit.
+
+```sh
+git push -u origin maintenance/update-docs
+gh run list --branch maintenance/update-docs --workflow backend.yml
+git fetch origin main
+git merge-base --is-ancestor origin/main HEAD && git push origin HEAD:main
+```
+
+If `main` advanced, rebase on current `main` and run CI on the resulting commit before trying again. Keep setup instructions in the README and service details in the linked guides. When behavior changes, update the matching diagram and verification steps in the same commit.

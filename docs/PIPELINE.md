@@ -66,12 +66,34 @@ GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation
 | Response | Meaning |
 | --- | --- |
 | `202 PENDING` | The deployment is queued or the evidence jobs are still running. |
-| `200 COMPLETE` | Both evidence sources contributed data. |
+| `200 COMPLETE` | The report has the evidence required for a complete investigation. |
 | `200 PARTIAL` | Evidence was incomplete, inconclusive, or unavailable. Read each stage for its outcome. |
 | `200 NOT_QUEUED` | The deployment predates outbox support. |
 | `404` | There is no deployment with that ID in the requested project. |
 
 The baseline is the latest earlier deployment for the same project, service, and environment when the run is created. All evidence stages use that baseline. New reports include the baseline and release versions, commit SHAs, and deployment times. A matching Kafka redelivery reuses the existing run. Evidence requests that fail are retried before the report records that source as unavailable.
+
+## Follow a deployment through the pipeline
+
+```mermaid
+flowchart TD
+    Report["Request the deployment investigation"] --> Exists{"Deployment exists in this project?"}
+    Exists -->|No| Missing["404 Deployment not found"]
+    Exists -->|Yes| Ready{"Final report available?"}
+    Ready -->|Yes| Final["200 COMPLETE or PARTIAL"]
+    Ready -->|No| Queued{"Deployment has an outbox record?"}
+    Queued -->|No| Old["200 NOT_QUEUED"]
+    Queued -->|Yes| Pending["202 PENDING<br/>Retry-After: 10 seconds"]
+    Pending --> Report
+```
+
+| What you see | Where to look |
+| --- | --- |
+| Pending before the observation window closes | Allow the window and scrape delay to elapse, then fetch the investigation again. |
+| Pending after the observation window | Check API outbox publisher logs, Kafka and telemetry worker logs, and configuration for the [event topic](KAFKA.md). |
+| Partial report | Read the individual evidence statuses. Confirm there is an earlier release for the same target and that Prometheus and Tempo can query the configured project, service, environment, and version. |
+| Missing commit comparison | Check that both SHAs exist in the registered GitHub repository and that the read token can access it when private. |
+| No observed service calls | Check for matching client and server spans in Tempo and confirm the monitored application uses the [required telemetry attributes](#connect-application-telemetry). |
 
 ## Regression decisions
 
