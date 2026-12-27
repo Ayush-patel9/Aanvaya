@@ -19,28 +19,38 @@ class InvestigationIntegrations {
     private final String issueToken;
     private final String model;
     private final URI ollama;
+    private final URI langgraph;
     private final URI github;
 
     @Autowired
     InvestigationIntegrations(ObjectMapper json, @Value("${releaselens.github-issues-token}") String issueToken,
-            @Value("${releaselens.ollama-url}") String ollamaUrl, @Value("${releaselens.ollama-model}") String model) {
-        this(json, issueToken, ollamaUrl, model, URI.create("https://api.github.com"));
+            @Value("${releaselens.ollama-url}") String ollamaUrl, @Value("${releaselens.ollama-model}") String model,
+            @Value("${releaselens.langgraph-url}") String langgraphUrl) {
+        this(json, issueToken, ollamaUrl, model, langgraphUrl, URI.create("https://api.github.com"));
     }
 
-    InvestigationIntegrations(ObjectMapper json, String issueToken, String ollamaUrl, String model, URI github) {
+    InvestigationIntegrations(ObjectMapper json, String issueToken, String ollamaUrl, String model,
+            String langgraphUrl, URI github) {
         this.json = json;
         this.github = github;
         this.issueToken = issueToken;
         this.model = model;
-        this.ollama = ollamaUrl.isBlank() ? null : URI.create(ollamaUrl.replaceFirst("/+$", "") + "/api/chat");
-        if (ollama != null && (!List.of("http", "https").contains(ollama.getScheme()) || ollama.getHost() == null
-                || ollama.getUserInfo() != null || ollama.getQuery() != null || ollama.getFragment() != null)) {
-            throw new IllegalArgumentException("Ollama URL must be an HTTP or HTTPS base URL");
+        this.ollama = endpoint(ollamaUrl, "/api/chat", "Ollama");
+        this.langgraph = endpoint(langgraphUrl, "/v1/brief", "LangGraph");
+    }
+
+    private static URI endpoint(String baseUrl, String path, String service) {
+        if (baseUrl.isBlank()) return null;
+        var base = URI.create(baseUrl);
+        if (!("http".equals(base.getScheme()) || "https".equals(base.getScheme())) || base.getHost() == null
+                || base.getUserInfo() != null || base.getQuery() != null || base.getFragment() != null) {
+            throw new IllegalArgumentException(service + " URL must be an HTTP or HTTPS base URL");
         }
+        return URI.create(baseUrl.replaceFirst("/+$", "") + path);
     }
 
     boolean llmEnabled() {
-        return ollama != null && !model.isBlank();
+        return langgraph != null || (ollama != null && !model.isBlank());
     }
 
     boolean issuesEnabled() {
@@ -58,7 +68,17 @@ class InvestigationIntegrations {
     }
 
     Brief brief(Map<String, Object> evidence, List<String> historicalDeploymentIds) {
-        if (!llmEnabled()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Ollama is not configured");
+        if (!llmEnabled()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Brief generation is not configured");
+        if (langgraph != null) {
+            var reply = send(langgraph, 80_000, Map.of(), evidence);
+            String generatedModel = reply.body().path("model").asString("").strip();
+            String text = reply.body().path("text").asString("").strip();
+            if (reply.status() != 200 || generatedModel.isEmpty() || generatedModel.length() > 200
+                    || text.isEmpty() || text.length() > 10_000) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "LangGraph returned no usable investigation");
+            }
+            return new Brief(generatedModel, text, historicalDeploymentIds);
+        }
         String instructions = """
                 Write a short deployment investigation for an on-call engineer. Include observations, likely
                 hypotheses, gaps, and a next verification step. Use only the supplied evidence. Mark hypotheses

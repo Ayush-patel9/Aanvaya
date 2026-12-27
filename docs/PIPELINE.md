@@ -164,6 +164,36 @@ Append `/advanced` to the investigation URL to retrieve up to five earlier deplo
 
 Set `RELEASELENS_OLLAMA_URL` to an Ollama server reachable by the API and `RELEASELENS_OLLAMA_MODEL` to an installed chat model. Use a local or otherwise trusted deployment if the evidence is sensitive. The console's **Generate brief** action calls `PUT .../investigation/brief`. It sends telemetry, regression decisions, trace hypotheses, and the returned historical incidents to Ollama. It saves the first completed brief, its model name, and historical deployment IDs. The model has no tools and its text is displayed as a draft for review. [Ollama chat API](https://docs.ollama.com/api/chat)
 
+### LangGraph brief pipeline
+
+Set `RELEASELENS_LANGGRAPH_URL` on the API to use the optional Python service for **Generate brief**. The Java API gathers evidence from the completed investigation and up to five confirmed incidents for the same target. The graph selects release metadata, aggregate metrics, regression decisions, ranked trace candidates, and prior incidents. It sends these records to Ollama as named sources, checks the returned citation keys against those sources, and formats the result for the existing brief panel.
+
+```mermaid
+flowchart LR
+    Report["Completed report and confirmed incidents"] --> Ingest["Select and name evidence sources"]
+    Ingest --> Draft["Draft structured brief with Ollama"]
+    Draft --> Check{"Required fields and citation keys valid?"}
+    Check -->|Yes| Save["API saves the brief for review"]
+    Check -->|No| Error["API returns a generation error"]
+```
+
+For Compose, load the usual stack configuration and set `RELEASELENS_OLLAMA_MODEL` to a model installed on the reachable Ollama server. The overlay uses `http://host.docker.internal:11434` by default for Docker Desktop. Set `RELEASELENS_OLLAMA_URL` if your containers reach Ollama at a different address.
+
+```sh
+docker compose -f compose.yaml -f compose.observability.yaml \
+  -f compose.kafka.yaml -f compose.pipeline.yaml -f compose.ai.yaml up -d --build
+```
+
+For a native setup, create a Python 3.11 or newer virtual environment. Run the service with the Ollama model configured, then set `RELEASELENS_LANGGRAPH_URL=http://127.0.0.1:8091` in the API process environment and restart it.
+
+```sh
+python3 -m venv .local/ai-venv
+.local/ai-venv/bin/python -m pip install -r ai/requirements.txt
+.local/ai-venv/bin/python ai/server.py
+```
+
+The service listens on loopback by default. Compose gives it an internal address on the project network. If generation fails, check model availability and Ollama reachability. The API saves only successful briefs. The graph checks citation membership. Read each cited source to verify the interpretation before acting. [LangGraph Graph API](https://docs.langchain.com/oss/python/langgraph/use-graph-api) · [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
+
 ### XGBoost RCA ranking
 
 By default ReleaseLens ranks trace hypotheses by the change in sampled trace counts. A trained XGBoost artifact can rerank those candidates. It uses baseline and release sample counts, their difference, and the signal type. The report records the scoring method, model version, and candidate scores.

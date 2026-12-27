@@ -50,11 +50,15 @@ class AdvancedInvestigationController {
 
     @PutMapping("/brief")
     JsonNode brief(@PathVariable UUID projectId, @PathVariable UUID deploymentId) {
-        JsonNode report = completedReport(release(projectId, deploymentId));
+        Release release = release(projectId, deploymentId);
+        JsonNode report = completedReport(release);
         JsonNode previous = savedBrief(deploymentId);
         if (previous != null) return previous;
         var incidents = history(deploymentId);
-        var evidence = Map.<String, Object>of("deploymentId", deploymentId, "telemetry", report.path("telemetry"),
+        var evidence = Map.<String, Object>of("deploymentId", deploymentId,
+                "release", Map.of("version", release.version(), "serviceKey", release.serviceKey(),
+                        "environmentKey", release.environmentKey()),
+                "baseline", report.path("baseline"), "telemetry", report.path("telemetry"),
                 "regression", report.path("regression"), "rootCauseAnalysis", report.path("rootCauseAnalysis"),
                 "changedFileCount", report.path("changes").path("files").size(), "historicalIncidents", incidents);
         var brief = integrations.brief(evidence, incidents.stream().map(i -> i.deploymentId().toString()).toList());

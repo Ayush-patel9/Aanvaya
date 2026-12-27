@@ -18,6 +18,39 @@ import tools.jackson.databind.ObjectMapper;
 
 class InvestigationIntegrationsTest {
     @Test
+    void prefersLangGraphAndPreservesTheBriefContract() throws Exception {
+        var json = new ObjectMapper();
+        var submitted = new AtomicReference<JsonNode>();
+        var reply = new AtomicReference<>("{\"model\":\"graph-model\",\"text\":\"Check telemetry [telemetry].\"}");
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            server.createContext("/v1/brief", exchange -> {
+                try (exchange) {
+                    submitted.set(json.readTree(exchange.getRequestBody()));
+                    var body = reply.get().getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, body.length);
+                    exchange.getResponseBody().write(body);
+                }
+            });
+            server.start();
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            var service = new InvestigationIntegrations(json, "", base, "direct-model", base);
+            var evidence = Map.<String, Object>of("deploymentId", "release", "telemetry", Map.of("status", "COLLECTED"));
+            var brief = service.brief(evidence, List.of("prior"));
+            assertEquals("graph-model", brief.model());
+            assertEquals("Check telemetry [telemetry].", brief.text());
+            assertEquals(List.of("prior"), brief.historicalDeploymentIds());
+            assertEquals(json.valueToTree(evidence), submitted.get());
+
+            reply.set("{\"model\":\"graph-model\"}");
+            assertEquals(502, assertThrows(ResponseStatusException.class, () -> service.brief(evidence, List.of()))
+                    .getStatusCode().value());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void submitsBoundedEvidenceToOllamaAndPreservesSourceIds() throws Exception {
         var json = new ObjectMapper();
         var submitted = new AtomicReference<JsonNode>();
@@ -34,7 +67,7 @@ class InvestigationIntegrationsTest {
             });
             server.start();
             var service = new InvestigationIntegrations(json, "",
-                    "http://127.0.0.1:" + server.getAddress().getPort(), "local-test");
+                    "http://127.0.0.1:" + server.getAddress().getPort(), "local-test", "");
             var brief = service.brief(Map.of("deploymentId", "release"), List.of("prior"));
             assertEquals("Check the failing operation.", brief.text());
             assertEquals(List.of("prior"), brief.historicalDeploymentIds());
@@ -64,7 +97,7 @@ class InvestigationIntegrationsTest {
                 }
             });
             server.start();
-            var service = new InvestigationIntegrations(json, "test-token", "", "",
+            var service = new InvestigationIntegrations(json, "test-token", "", "", "",
                     URI.create("http://127.0.0.1:" + server.getAddress().getPort()));
             var issue = service.publish("owner/project", "Release regression", "Deployment evidence");
             assertEquals("https://github.com/owner/project/issues/42", issue.url());
@@ -78,7 +111,7 @@ class InvestigationIntegrationsTest {
 
     @Test
     void requiresConfigurationBeforeCallingOllama() {
-        var service = new InvestigationIntegrations(new ObjectMapper(), "", "", "");
+        var service = new InvestigationIntegrations(new ObjectMapper(), "", "", "", "");
         assertFalse(service.issuesEnabled());
         assertEquals(503, assertThrows(ResponseStatusException.class, () -> service.brief(Map.of(), List.of()))
                 .getStatusCode().value());

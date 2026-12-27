@@ -1,0 +1,11 @@
+services:
+  api:
+    environment:
+      RELEASELENS_LANGGRAPH_URL: http://ai:8091
+  ai:
+    build:
+      context: ./ai
+    environment:
+      RELEASELENS_AI_HOST: 0.0.0.0
+      RELEASELENS_OLLAMA_URL: ${RELEASELENS_OLLAMA_URL:-http://host.docker.internal:11434}
+      RELEASELENS_OLLAMA_MODEL: ${RELEASELENS_OLLAMA_MODEL:?Set an installed Ollama model}

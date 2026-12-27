@@ -73,3 +73,4 @@ releaselens:
   github-issues-token: ${RELEASELENS_GITHUB_ISSUES_TOKEN:}
   ollama-url: ${RELEASELENS_OLLAMA_URL:}
   ollama-model: ${RELEASELENS_OLLAMA_MODEL:}
+  langgraph-url: ${RELEASELENS_LANGGRAPH_URL:}

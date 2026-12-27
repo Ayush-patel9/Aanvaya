@@ -63,6 +63,9 @@ jobs:
           docker compose --env-file .env.example -f compose.kafka.yaml config --quiet
           docker compose --env-file .env.example -f compose.yaml -f compose.observability.yaml config --quiet
           docker compose --env-file .env.example -f compose.yaml -f compose.observability.yaml -f compose.kafka.yaml -f compose.pipeline.yaml config --quiet
+          RELEASELENS_OLLAMA_MODEL=ci-config-only docker compose --env-file .env.example \
+            -f compose.yaml -f compose.observability.yaml -f compose.kafka.yaml \
+            -f compose.pipeline.yaml -f compose.ai.yaml config --quiet
       - name: Check whitespace
         run: git show --format= --check HEAD
 
@@ -80,6 +83,20 @@ jobs:
           java-version: "21"
       - name: Build and verify API and worker modules
         run: mvn -B -ntp verify
+
+  ai:
+    name: LangGraph brief pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Test evidence ingestion and structured briefs
+        run: |
+          python3 -m venv "$RUNNER_TEMP/releaselens-ai"
+          "$RUNNER_TEMP/releaselens-ai/bin/python" -m pip install -r ai/requirements.txt
+          "$RUNNER_TEMP/releaselens-ai/bin/python" -m unittest discover -s ai -v
 
   pipeline:
     name: Pipeline smoke check
