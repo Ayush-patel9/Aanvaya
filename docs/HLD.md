@@ -1,14 +1,14 @@
-# ReleaseLens high-level design
+# Aanvaya high-level design
 
-ReleaseLens connects production behavior to the deployment that preceded it. Developers should be able to see what shipped, compare behavior around a release, and follow the evidence behind a suspected cause.
+Aanvaya connects production behavior to the deployment that preceded it. Developers should be able to see what shipped, compare behavior around a release, and follow the evidence behind a suspected cause.
 
-The core API provides a durable deployment history. A project administrator registers a GitHub repository, its services, and its environments. A deployment job submits the release metadata after a successful rollout. ReleaseLens records it in PostgreSQL and exposes it through the API.
+The core API provides a durable deployment history. A project administrator registers a GitHub repository, its services, and its environments. A deployment job submits the release metadata after a successful rollout. Aanvaya records it in PostgreSQL and exposes it through the API.
 
 ## System boundaries
 
 | Component | Responsibility | Delivery |
 | --- | --- | --- |
-| ReleaseLens core API | Own projects, services, environments, deployment intake, and release history | Java 21 and Spring Boot API |
+| Aanvaya core API | Own projects, services, environments, deployment intake, and release history | Java 21 and Spring Boot API |
 | PostgreSQL | Persist releases, pending work, evidence, and investigations | Shared local database |
 | Redis | Cache finished investigation responses | Optional read cache in the pipeline stack |
 | GitHub and GitHub Actions | Supply the repository, commit, release identity, and rollout timestamp | Signed deployment webhooks and reusable reporting workflow |
@@ -34,7 +34,7 @@ The core API owns ingestion and release history. The workers run independently a
 sequenceDiagram
     participant Admin as Project administrator
     participant CI as GitHub or Actions
-    participant API as ReleaseLens core API
+    participant API as Aanvaya core API
     participant DB as PostgreSQL
     participant Publisher as Outbox publisher
     participant Kafka as Kafka
@@ -55,7 +55,7 @@ sequenceDiagram
 
 Each deployment belongs to one registered project, service, and environment. Its source identity is scoped by those three keys and the provider. PostgreSQL enforces uniqueness under concurrent deliveries. A matching replay returns the original record. A changed payload under the same identity returns a conflict and preserves the original record.
 
-Deployment time comes from the provider and is stored separately from ingestion time. A previous deployment is the latest strictly earlier record for the same target. ReleaseLens resolves it at read time so that delayed arrivals can become the correct previous record. Deployment metadata is immutable.
+Deployment time comes from the provider and is stored separately from ingestion time. A previous deployment is the latest strictly earlier record for the same target. Aanvaya resolves it at read time so that delayed arrivals can become the correct previous record. Deployment metadata is immutable.
 
 ## Access and data ownership
 
@@ -71,4 +71,4 @@ The pipeline compares request counts, 5xx error rates, and p95 latency around a 
 
 The Kafka publisher delivers new deployments from the transactional outbox. The telemetry worker deduplicates by the deployment UUID in PostgreSQL. See the [Kafka event contract and local setup](KAFKA.md).
 
-The design follows sections 3, 5, 8, and 10 of the [ReleaseLens project blueprint](../ReleaseLens%20Aesthetic%20Complete%20Blueprint.pdf).
+The design follows sections 3, 5, 8, and 10 of the [original project blueprint](../Aanvaya%20Aesthetic%20Complete%20Blueprint.pdf).

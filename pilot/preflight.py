@@ -1,4 +1,4 @@
-"""Verify that the staging application's telemetry matches the ReleaseLens deployment."""
+"""Verify that the staging application's telemetry matches the Aanvaya deployment."""
 
 import argparse
 import json

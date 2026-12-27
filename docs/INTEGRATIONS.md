@@ -1,6 +1,6 @@
 # GitHub and observability
 
-ReleaseLens accepts successful releases from a GitHub Actions job or GitHub's native deployment status webhook. Use one reporting path for a given rollout so its history contains one record.
+Aanvaya accepts successful releases from a GitHub Actions job or GitHub's native deployment status webhook. Use one reporting path for a given rollout so its history contains one record.
 
 ## Credentials
 
@@ -16,7 +16,7 @@ The admin, metrics, and webhook configuration keys use 64 lowercase hexadecimal 
 
 ## GitHub Actions
 
-[Backend CI](../.github/workflows/backend.yml) builds the Java 21 backend for pull requests and pushes to `main`. Call the [release reporting workflow](../.github/workflows/report-deployment.yml) after your deployment job succeeds. Register the caller repository, service, and environment in ReleaseLens, then store the project ingestion token as the caller repository secret `RELEASELENS_INGESTION_TOKEN`.
+[Backend CI](../.github/workflows/backend.yml) builds the Java 21 backend for pull requests and pushes to `main`. Call the [release reporting workflow](../.github/workflows/report-deployment.yml) after your deployment job succeeds. Register the caller repository, service, and environment in Aanvaya, then store the project ingestion token as the caller repository secret `RELEASELENS_INGESTION_TOKEN`.
 
 Add a job like this under `jobs` in the caller workflow. The existing `deploy` job should expose the rollout values as outputs from the successful deployment.
 
@@ -41,12 +41,12 @@ The API URL must be reachable from the runner over HTTPS. Keep the rollout ID an
 
 ## Native GitHub deployment webhooks
 
-1. Register the GitHub repository, its target service, and its environments in ReleaseLens. GitHub's deployment status environment must match a registered key exactly.
+1. Register the GitHub repository, its target service, and its environments in Aanvaya. GitHub's deployment status environment must match a registered key exactly.
 2. Get the repository's numeric ID with `gh api "repos/$GITHUB_REPOSITORY" --jq .id`, where `GITHUB_REPOSITORY` contains the registered `owner/name`.
 3. As an administrator, send `POST /api/v1/projects/{projectId}/github-webhook` with JSON fields `repositoryId` (number) and `serviceKey` (string). Save the returned `secret` and `path`.
 4. In the GitHub repository's webhook settings, set the payload URL to your HTTPS API base URL plus the returned path. Use `application/json`, enter the returned secret, and subscribe to **Deployment statuses**.
 
-Each webhook configuration binds one repository and one ReleaseLens service to the project. ReleaseLens accepts bodies up to 1 MiB, verifies the signature over the raw request body, and checks the repository name and numeric ID for deployment statuses. It uses the GitHub deployment ID as the rollout identity and the first received success status's creation timestamp as the rollout time. The full commit SHA is recorded as the version because a deployment status does not supply a ReleaseLens version. Valid ping, non-success statuses, and recorded or replayed successes return HTTP `204`. GitHub can redeliver a failed request after you correct its cause.
+Each webhook configuration binds one repository and one Aanvaya service to the project. Aanvaya accepts bodies up to 1 MiB, verifies the signature over the raw request body, and checks the repository name and numeric ID for deployment statuses. It uses the GitHub deployment ID as the rollout identity and the first received success status's creation timestamp as the rollout time. The full commit SHA is recorded as the version because a deployment status does not supply a Aanvaya version. Valid ping, non-success statuses, and recorded or replayed successes return HTTP `204`. GitHub can redeliver a failed request after you correct its cause.
 
 Repeat the admin configuration request to rotate the webhook secret. Update GitHub immediately with the replacement.
 
@@ -64,9 +64,9 @@ The stack runs PostgreSQL, the API, the OpenTelemetry Collector, Tempo, Promethe
 
 - Prometheus scrapes authenticated API metrics and metrics exported by the Collector. Open [Prometheus targets](http://127.0.0.1:9090/targets) and query `up{job="releaselens-api"}` or `http_server_requests_seconds_count`.
 - The API exports sampled traces using OTLP over HTTP. The Collector forwards traces to Tempo on the Compose network.
-- Monitored local applications can send OTLP metrics and traces with `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` and `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. Set their ReleaseLens project ID, service name, version, and deployment environment so telemetry can be tied to releases later.
+- Monitored local applications can send OTLP metrics and traces with `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` and `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. Set their Aanvaya project ID, service name, version, and deployment environment so telemetry can be tied to releases later.
 
-Grafana runs at [localhost:3000](http://localhost:3000) with Tempo and Prometheus already provisioned. Set `GRAFANA_PORT` to change the port and `GRAFANA_ADMIN_PASSWORD` before the first start to set the initial password for `admin`. The local default is `admin`. Open Explore, choose **ReleaseLens Tempo**, and search by a trace ID from the investigation. [Tempo data source provisioning](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/provision/)
+Grafana runs at [localhost:3000](http://localhost:3000) with Tempo and Prometheus already provisioned. Set `GRAFANA_PORT` to change the port and `GRAFANA_ADMIN_PASSWORD` before the first start to set the initial password for `admin`. The local default is `admin`. Open Explore, choose **Aanvaya Tempo**, and search by a trace ID from the investigation. [Tempo data source provisioning](https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/provision/)
 
 For a native API process, set `RELEASELENS_METRICS_TOKEN` before starting it. To send its traces to an existing OTLP receiver, set `RELEASELENS_OTLP_ENABLED=true` and `RELEASELENS_OTLP_TRACES_ENDPOINT` to the full HTTP traces URL, including `/v1/traces`. The native default sampling rate is 10 percent. The local Compose stack samples every request by default.
 

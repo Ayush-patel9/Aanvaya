@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { escape, route, deploymentResults, deploymentStatus, investigations, overview, pages } from '../../backend/src/main/resources/static/console/views.js';
-import { sampleProject, sampleDeployments, sampleSummaries } from '../../backend/src/main/resources/static/console/sample.js';
+import { debouncedSearch } from '../../backend/src/main/resources/static/console/search.js';
 import { client } from '../../backend/src/main/resources/static/console/api.js';
 import { dependencyGraph } from '../../backend/src/main/resources/static/console/graphics.js';
 
 function workspace() {
-  return { project: sampleProject, deployments: sampleDeployments,
-    summaries: new Map(sampleSummaries.map(s => [s.deploymentId, s])),
-    days: 7, service: '', environment: '', filter: '' };
+  const releases = [
+    { id: 'release-2', serviceKey: 'checkout', environmentKey: 'production', version: 'v2', commitSha: 'a'.repeat(40), deployedAt: new Date().toISOString() },
+    { id: 'release-1', serviceKey: 'inventory', environmentKey: 'staging', version: 'v1', commitSha: 'b'.repeat(40), deployedAt: new Date().toISOString() },
+  ];
+  return { deployments: releases, summaries: new Map(), days: 7, service: '', environment: '', filter: '',
+    history: { items: releases, offset: 0, more: false, loading: false, error: '' } };
 }
 
 test('navigation exposes the five console pages and encodes identifiers', () => {
@@ -19,21 +22,52 @@ test('navigation exposes the five console pages and encodes identifiers', () => 
 test('untrusted text is escaped in HTML', () => {
   assert.equal(escape('<script>"&\''), '&lt;script&gt;&quot;&amp;&#39;');
   const state = workspace();
-  state.deployments = [{ id: 'x', serviceKey: '<img>', version: 'v1', environmentKey: 'prod' }];
+  state.history.items = [{ id: 'x', serviceKey: '<img>', version: 'v1', environmentKey: 'prod' }];
   const html = deploymentResults(state);
   assert.ok(html.includes('&lt;img&gt;'));
   assert.ok(!html.includes('<img>'));
 });
 
-test('deployment filtering combines service and environment', () => {
+test('deployment search sends literal text, project filters, pagination, and an abort signal', async t => {
+  const signal = new AbortController().signal;
+  t.mock.method(globalThis, 'fetch', async (target, options) => {
+    const url = new URL(target, 'https://aanvaya.test');
+    assert.equal(url.pathname, '/api/v1/projects/p/deployments');
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      q: 'v1+test_%', serviceKey: 'checkout', environmentKey: 'production', limit: '26', offset: '25',
+    });
+    assert.equal(options.signal, signal);
+    return { ok: true, json: async () => [] };
+  });
+  await client('test').searchDeployments('p', {
+    query: 'v1+test_%', service: 'checkout', environment: 'production', limit: 26, offset: 25,
+  }, signal);
+});
+
+test('deployment results show the requested page and meaningful empty results', () => {
   const state = workspace();
-  const first = state.deployments[0];
-  state.service = first.serviceKey;
-  state.environment = first.environmentKey;
-  state.filter = first.version;
-  assert.ok(deploymentResults(state).includes(first.version));
-  state.filter = 'no-such-release-xyz';
-  assert.match(deploymentResults(state), /No deployments found/);
+  Object.assign(state.history, { offset: 25, more: true });
+  assert.match(deploymentResults(state), /26–27/);
+  assert.match(deploymentResults(state), /Previous/);
+  assert.match(deploymentResults(state), /Next/);
+  Object.assign(state.history, { items: [], offset: 0, more: false });
+  state.filter = 'missing';
+  assert.match(deploymentResults(state), /Try a different search or filter/);
+});
+
+test('search coalesces keystrokes and aborts in-flight queries when replaced', async () => {
+  const calls = [];
+  const search = debouncedSearch((value, signal) => calls.push({ value, signal }), 5);
+  search.request('c');
+  search.request('check');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(calls.map(item => item.value), ['check']);
+  assert.equal(calls[0].signal.aborted, false);
+  search.request('checkout', true);
+  assert.equal(calls[0].signal.aborted, true);
+  assert.equal(calls[1].value, 'checkout');
+  search.cancel();
+  assert.equal(calls[1].signal.aborted, true);
 });
 
 test('overview and status tolerate missing investigation summaries', () => {
@@ -61,6 +95,7 @@ test('overview shows daily counts and excludes deployments beyond its calendar w
 
 test('dependency graph draws separate paths for calls in both directions', () => {
   const originalWindow = globalThis.window;
+  const originalStyle = globalThis.getComputedStyle;
   const paths = [];
   const context = {
     scale() {}, beginPath() {}, lineTo() {}, moveTo() {}, stroke() {},
@@ -73,6 +108,7 @@ test('dependency graph draws separate paths for calls in both directions', () =>
   };
   try {
     globalThis.window = { devicePixelRatio: 1 };
+    globalThis.getComputedStyle = () => ({ getPropertyValue: () => '#2859d4' });
     dependencyGraph(stage, { nodes: ['checkout', 'inventory'], edges: [
       { source: 'checkout', target: 'inventory' }, { source: 'inventory', target: 'checkout' },
     ] });
@@ -80,6 +116,7 @@ test('dependency graph draws separate paths for calls in both directions', () =>
     assert.notDeepEqual(paths[0].slice(0, 4), [...paths[1].slice(2, 4), ...paths[1].slice(0, 2)]);
   } finally {
     globalThis.window = originalWindow;
+    globalThis.getComputedStyle = originalStyle;
   }
 });
 

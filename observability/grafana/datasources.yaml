@@ -1,6 +1,6 @@
 apiVersion: 1
 datasources:
-  - name: ReleaseLens Tempo
+  - name: Aanvaya Tempo
     uid: releaselens-tempo
     type: tempo
     access: proxy
@@ -9,7 +9,7 @@ datasources:
     jsonData:
       nodeGraph:
         enabled: true
-  - name: ReleaseLens Prometheus
+  - name: Aanvaya Prometheus
     uid: releaselens-prometheus
     type: prometheus
     access: proxy

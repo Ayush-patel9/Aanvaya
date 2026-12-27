@@ -55,9 +55,10 @@ class DeploymentController {
     List<DeploymentHistory.Deployment> list(@PathVariable UUID projectId,
             @RequestParam(required = false) @Size(max = 63) @Pattern(regexp = KEY_PATTERN) String serviceKey,
             @RequestParam(required = false) @Size(max = 63) @Pattern(regexp = KEY_PATTERN) String environmentKey,
+            @RequestParam(defaultValue = "") @Size(max = 150) String q,
             @RequestParam(defaultValue = "50") @Min(1) @Max(100) int limit,
             @RequestParam(defaultValue = "0") @Min(0) int offset) {
-        return history.list(projectId, serviceKey, environmentKey, limit, offset);
+        return history.list(projectId, serviceKey, environmentKey, q.strip(), limit, offset);
     }
 
     @GetMapping("/api/v1/projects/{projectId}/deployments/{deploymentId}")

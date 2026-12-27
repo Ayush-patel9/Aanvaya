@@ -35,25 +35,24 @@ const empty = (title, description = '') =>
   `<div class="empty"><strong>${escape(title)}</strong>${escape(description)}</div>`;
 const panelHead = (title, note = '', action = '') =>
   `<header class="panel-head"><div><h2>${escape(title)}</h2>${note ? `<p>${escape(note)}</p>` : ''}</div>${action}</header>`;
-const heading = (category, title, support, action = '') =>
-  `<div class="heading"><div><div class="eyebrow">${escape(category)}</div><h1>${escape(title)}</h1><p>${escape(support)}</p></div>${action}</div>`;
+const heading = (title, support, action = '') =>
+  `<div class="heading"><div><h1>${escape(title)}</h1><p>${escape(support)}</p></div>${action}</div>`;
 const stat = (label, value, note, glyph, alert = false) =>
   `<article class="stat ${alert ? 'alert' : ''}"><span class="stat-icon">${icon(glyph, 16)}</span><div class="stat-label">${escape(label)}</div><strong>${escape(value)}</strong><small>${escape(note)}</small></article>`;
 export const deploymentStatus = (state, deployment) => {
   const summary = state.summaries.get(deployment.id);
   return summary?.regressionStatus ?? summary?.status ?? null;
 };
-function releaseTable(state, releases, foot = '', showEnvironment = true) {
-  if (!releases.length) return empty('No deployments found', 'Try a different filter or report a deployment to this project.');
-  return `<div class="table-scroll"><table><thead><tr><th scope="col">Service</th><th scope="col">Release</th>${showEnvironment ? '<th scope="col">Environment</th>' : ''}<th scope="col">Investigation</th><th scope="col">Deployed</th><th scope="col"><span class="sr-only">Details</span></th></tr></thead><tbody>
+function releaseTable(state, releases) {
+  return `<div class="table-scroll"><table><thead><tr><th scope="col">Service</th><th scope="col">Release</th><th scope="col">Environment</th><th scope="col">Investigation</th><th scope="col">Deployed</th><th scope="col"><span class="sr-only">Details</span></th></tr></thead><tbody>
     ${releases.map(deployment => `<tr>
       <td><a class="row-link" href="${route('investigations', deployment.id)}"><span class="service-icon">${icon('deploy', 15)}</span>${escape(deployment.serviceKey)}</a></td>
       <td class="mono">${escape(deployment.version)} <small>${escape(deployment.commitSha?.slice(0, 7))}</small></td>
-      ${showEnvironment ? `<td><span class="badge">${escape(deployment.environmentKey)}</span></td>` : ''}
+      <td><span class="environment">${escape(deployment.environmentKey)}</span></td>
       <td>${badge(deploymentStatus(state, deployment))}</td>
       <td class="muted numeric">${escape(date(deployment.deployedAt))}</td>
       <td><a class="btn ghost icon-btn" href="${route('investigations', deployment.id)}" aria-label="Inspect ${escape(deployment.version)}">${icon('right', 15)}</a></td></tr>`).join('')}
-    </tbody></table></div>${foot ? `<div class="table-footer">${escape(foot)}</div>` : ''}`;
+    </tbody></table></div>`;
 }
 
 export function releaseActivity(state) {
@@ -95,7 +94,7 @@ export function overview(state) {
   const finished = recent.filter(d => ['COMPLETE', 'PARTIAL'].includes(state.summaries.get(d.id)?.status));
   const services = new Set(recent.map(d => d.serviceKey));
   const windowSelect = `<label class="inline"><span class="sr-only">Time period</span><select id="period"><option value="7" ${state.days === 7 ? 'selected' : ''}>Last 7 days</option><option value="14" ${state.days === 14 ? 'selected' : ''}>Last 14 days</option><option value="30" ${state.days === 30 ? 'selected' : ''}>Last 30 days</option></select></label>`;
-  return `<div class="hero">${heading('Release intelligence', 'Release overview', 'Track what shipped and where behavior changed.', windowSelect)}</div>
+  return `${heading('Release overview', 'Deployments, regressions, and investigation reports for this project.', windowSelect)}
     <section class="stats" aria-label="Release totals">
       ${stat('Deployments', num(recent.length), `Last ${state.days} days`, 'deploy')}
       ${stat('Regressions', num(regressions.length), 'Detected after rollout', 'warning', regressions.length > 0)}
@@ -103,37 +102,44 @@ export function overview(state) {
       ${stat('Services deployed', num(services.size), 'Unique services in this period', 'stack')}
     </section>
     <div class="dashboard-grid">
-      <section class="panel">
-        ${panelHead('Release activity', 'Deployments and regressions by day', '<div class="legend"><span><i class="dot"></i> Deployments</span><span><i class="dot regression-dot"></i> Regressions</span></div>')}
+      <section class="panel activity-panel">
+        ${panelHead('Deployment activity', 'Daily counts from the latest 100 deployments', '<div class="legend"><span><i class="dot deploy-dot"></i> Deployments</span><span><i class="dot regression-dot"></i> Regressions</span></div>')}
         <div class="chart-wrap" aria-hidden="true"><canvas class="chart"></canvas><div class="chart-tooltip"></div></div>
         ${dailyCounts(days)}
       </section>
-      <section class="panel">${panelHead('Needs attention', 'Regressions in this period', `<a class="btn ghost" href="${route('investigations')}">${icon('arrow', 16)}<span class="sr-only">Investigations</span></a>`)}
+      <section class="panel attention-panel">${panelHead('Needs attention', '', `<a class="btn ghost" href="${route('investigations')}">${icon('arrow', 16)}<span class="sr-only">Investigations</span></a>`)}
         <div class="signal-list">${regressions.length ? regressions.slice(0, 4).map(d => `<a class="signal" href="${route('investigations', d.id)}">
           <span class="service-icon alert">${icon('warning', 15)}</span><div><strong>${escape(d.serviceKey)}</strong>
           <small>${escape(d.version)} · ${escape(d.environmentKey)}</small></div>${badge('REGRESSION_DETECTED')}</a>`).join('')
-          : empty('No regressions flagged', 'Detected regressions will appear here.')}</div>
+          : empty(recent.length ? 'No regressions flagged' : 'No deployments in this period')}</div>
       </section>
     </div>
     <section class="panel">${panelHead('Recent deployments', '', `<a class="btn" href="${route('deployments')}">View deployments ${icon('arrow', 14)}</a>`)}
-      ${releaseTable(state, recent.slice(0, 5))}</section>`;
+      ${recent.length ? releaseTable(state, recent.slice(0, 5)) : empty('No recent deployments', 'Successful rollouts appear here once they are reported.')}</section>`;
 }
 
 export function deployments(state) {
-  const options = (key, selected, placeholder) => `<option value="">${placeholder}</option>` + [...new Set(state.deployments.map(d => d[key]))].sort()
-    .map(v => `<option ${v === selected ? 'selected' : ''}>${escape(v)}</option>`).join('');
-  return `${heading('Release history', 'Deployments', 'Find a rollout by service, environment, version, or commit.')}
-    <section class="panel">${panelHead('Deployment history', 'Up to 100 recent releases')}
-    <div class="toolbar"><input id="release-filter" class="field" type="search" aria-label="Filter deployments" placeholder="Find a service, version, or commit…" value="${escape(state.filter)}">
-      <select id="service-filter" aria-label="Service filter">${options('serviceKey', state.service, 'All services')}</select>
-      <select id="env-filter" aria-label="Environment filter">${options('environmentKey', state.environment, 'All environments')}</select></div>
-    <div id="release-results">${deploymentResults(state)}</div></section>`;
+  const options = (targets, selected, placeholder) => `<option value="">${placeholder}</option>` + targets
+    .map(({ key }) => `<option value="${escape(key)}" ${key === selected ? 'selected' : ''}>${escape(key)}</option>`).join('');
+  return `${heading('Deployments', 'Find a rollout by service, environment, version, or commit.')}
+    <section class="panel">
+    <div class="toolbar"><label class="filter-field">${icon('search', 17)}<input id="release-filter" class="field" type="search" aria-label="Search deployments" maxlength="150" placeholder="Search deployments" value="${escape(state.filter)}"></label>
+      <select id="service-filter" aria-label="Service filter">${options(state.services, state.service, 'All services')}</select>
+      <select id="env-filter" aria-label="Environment filter">${options(state.environments, state.environment, 'All environments')}</select></div>
+    <div id="release-results" aria-live="polite" aria-busy="${state.history.loading}">${deploymentResults(state)}</div></section>`;
 }
 export function deploymentResults(state) {
-  const releases = state.deployments.filter(d =>
-    (!state.service || d.serviceKey === state.service) && (!state.environment || d.environmentKey === state.environment)
-    && [d.serviceKey, d.version, d.commitSha].some(value => value?.toLowerCase().includes(state.filter.trim().toLowerCase())));
-  return releaseTable(state, releases, `${releases.length} of ${state.deployments.length} deployments`);
+  const { items, offset, more, loading, error } = state.history;
+  if (loading) return empty('Searching deployments…');
+  if (error) return `<div class="panel-body"><p class="notice" role="alert">${escape(error)}</p>${button('Retry search', 'refresh', 'history-retry')}</div>`;
+  const body = items.length ? releaseTable(state, items)
+    : empty('No deployments found', state.filter || state.service || state.environment
+      ? 'Try a different search or filter.' : 'Report a successful rollout to start the deployment history.');
+  if (!offset && !more) return body;
+  return `${body}<div class="table-footer pager">
+    <span>${items.length ? `${num(offset + 1)}–${num(offset + items.length)}` : 'No results on this page'}</span>
+    <nav class="inline" aria-label="Deployment pages">${offset ? button('Previous', 'left', 'history-previous') : ''}
+      ${more ? button('Next', 'right', 'history-next') : ''}</nav></div>`;
 }
 
 function traceExplore(base, id) {
@@ -252,7 +258,7 @@ function investigationDetail(state, selected) {
 
 export function investigations(state, selected) {
   const queue = state.queue === 'regressions' ? state.deployments.filter(d => deploymentStatus(state, d) === 'REGRESSION_DETECTED') : state.deployments;
-  return `${heading('Release evidence', 'Investigations', 'Compare telemetry, inspect candidate causes, and record a verdict.')}
+  return `${heading('Investigations', 'Compare telemetry, inspect candidate causes, and record a verdict.')}
     <div class="detail-grid"><section class="panel">${panelHead('Deployments', `${queue.length} in this view`)}
       <div class="segment"><button class="btn ${state.queue === 'all' ? 'active' : ''}" data-queue="all">All</button>
       <button class="btn ${state.queue === 'regressions' ? 'active' : ''}" data-queue="regressions">Regressions</button></div>
@@ -269,7 +275,7 @@ export function dependencies(state, selected) {
     ? [selected, ...state.deployments] : state.deployments;
   const select = `<select id="graph-release" aria-label="Release">${releases.length ? releases.map(d =>
     `<option value="${escape(d.id)}" ${d.id === selected?.id ? 'selected' : ''}>${escape(d.serviceKey)} · ${escape(d.version)}</option>`).join('') : '<option>No deployments</option>'}</select>`;
-  return `${heading('Trace topology', 'Dependencies', 'Inspect service calls observed during a deployment window.', select)}
+  return `${heading('Dependencies', 'Inspect service calls observed during a deployment window.', select)}
     ${state.detailError ? `<div class="notice">${escape(state.detailError)} ${button('Retry', 'refresh', 'reload-detail')}</div>` : ''}
     <div class="side-stack">
       <section class="panel graph-panel">${panelHead('Service graph', graph?.edges?.length
@@ -294,7 +300,7 @@ export function evaluation(state) {
   const reviewed = s.reviewed ?? 0;
   const unreviewed = Math.max(0, total - reviewed);
   const reviewable = state.deployments.filter(d => (state.summaries.get(d.id)?.candidateCount ?? 0) > 0);
-  return `${heading('Review quality', 'Evaluation', 'Track human review of ranked root cause hypotheses.')}
+  return `${heading('Evaluation', 'Track human review of ranked root cause hypotheses.')}
     <section class="stats" aria-label="Evaluation totals">
       ${stat('Hypotheses', num(s.candidates), 'Across this project', 'pulse')}
       ${stat('Reviewed', num(s.reviewed), `${unreviewed} awaiting review`, 'review')}

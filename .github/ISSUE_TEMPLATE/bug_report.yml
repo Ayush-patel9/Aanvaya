@@ -1,5 +1,5 @@
 name: Bug report
-description: Report incorrect behavior in ReleaseLens
+description: Report incorrect behavior in Aanvaya
 labels: [bug]
 body:
   - type: textarea
@@ -19,7 +19,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: ReleaseLens version or commit
+      label: Aanvaya version or commit
   - type: textarea
     id: logs
     attributes:

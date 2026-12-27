@@ -91,13 +91,13 @@ class AdvancedInvestigationController {
             if (concurrent != null) return concurrent;
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Retry after the current issue request finishes");
         }
-        String title = "ReleaseLens regression in " + release.serviceKey() + " (" + release.version() + ")";
+        String title = "Aanvaya regression in " + release.serviceKey() + " (" + release.version() + ")";
         String body = """
-                ReleaseLens detected a regression after a deployment to `%s`.
+                Aanvaya detected a regression after a deployment to `%s`.
 
                 Deployment ID: `%s`
 
-                Review the telemetry comparison and trace hypotheses in the ReleaseLens investigation.
+                Review the telemetry comparison and trace hypotheses in the Aanvaya investigation.
                 """.formatted(release.environmentKey(), deploymentId);
         try {
             var created = integrations.publish(release.repository(), title, body);

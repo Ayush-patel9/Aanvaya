@@ -26,6 +26,7 @@ services:
       JAVA_TOOL_OPTIONS: ${RELEASELENS_API_JAVA_OPTIONS:-}
       RELEASELENS_KAFKA_ENABLED: "true"
       RELEASELENS_INVESTIGATION_CACHE_ENABLED: "true"
+      RELEASELENS_DEPLOYMENT_CACHE_ENABLED: ${RELEASELENS_DEPLOYMENT_CACHE_ENABLED:-true}
       REDIS_HOST: redis
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/readiness"]

@@ -1,22 +1,27 @@
-# ReleaseLens
+# Aanvaya
 
 [![Backend CI](https://github.com/Ayush-patel9/Aanvaya/actions/workflows/backend.yml/badge.svg)](https://github.com/Ayush-patel9/Aanvaya/actions/workflows/backend.yml) [![Latest release](https://img.shields.io/github/v/release/Ayush-patel9/Aanvaya)](https://github.com/Ayush-patel9/Aanvaya/releases/latest)
 
-ReleaseLens connects successful GitHub deployments to the metrics, traces, and code changes that followed them. Use the console to see what shipped, identify rollout regressions, and review evidence for suspected causes.
+Aanvaya connects successful GitHub deployments to the metrics, traces, and code changes that followed them. Use the console to see what shipped, identify rollout regressions, and review evidence for suspected causes.
 
 ```mermaid
 flowchart LR
-    GitHub["GitHub webhook or CI"] --> API["ReleaseLens API"]
+    GitHub["GitHub Actions or signed webhook"] --> API["Spring Boot API"]
     API --> Postgres[("PostgreSQL<br/>Release history and outbox")]
-    Postgres --> Kafka["Kafka deployment events"]
-    Kafka --> Workers["Evidence workers"]
+    Postgres --> Publisher["Outbox publisher"]
+    Publisher --> Kafka["Kafka deployment events"]
+    Kafka --> Workers["Java evidence and analysis workers"]
     Sources["Prometheus, Tempo, and GitHub"] --> Workers
-    Workers --> Reports[("Persisted investigations")]
+    Workers --> Reports[("PostgreSQL<br/>Evidence and investigations")]
     Reports --> API
-    API --> Console["Release console"]
+    API --> Console["Aanvaya JavaScript console"]
+    API -. "Generate brief" .-> Graph["Python LangGraph and Ollama"]
+    Graph -. "Validated draft" .-> API
 ```
 
-Start with the core API and PostgreSQL to record releases. Enable the pipeline stack to collect evidence and score regressions. The console opens with a sample workspace, so you can explore it before connecting a live project.
+Start with the core API and PostgreSQL to record releases. Enable the pipeline stack to collect evidence and score regressions. Connect the console to view your registered projects and recorded deployments.
+
+Java workers compare before-and-after metrics and rank suspicious trace operations. They store the evidence and assemble the canonical investigation in PostgreSQL. The optional Python LangGraph service turns a completed investigation into a cited brief when an operator requests one. The same-origin console renders both from the API.
 
 | Guide | Use it to |
 | --- | --- |
@@ -111,13 +116,13 @@ Use `Authorization: Bearer <token>` and send JSON for requests with a body. The 
 | `GET /api/v1/projects/{projectId}/environments` | Admin | Lists registered environment keys |
 | `POST /api/v1/ingest/projects/{projectId}/deployments` | Project ingestion token | Records a successful rollout |
 | `POST /api/v1/ingest/projects/{projectId}/github` | GitHub signature | Records a successful GitHub deployment status |
-| `GET /api/v1/projects/{projectId}/deployments` | Admin | Lists deployments by rollout time, latest first, with optional `serviceKey` and `environmentKey` filters |
+| `GET /api/v1/projects/{projectId}/deployments` | Admin | Lists deployments by rollout time, latest first, with optional `serviceKey`, `environmentKey`, and `q` filters |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}` | Admin | Returns `deployment` and `previousDeploymentId` within the same target |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation` | Admin | Returns investigation evidence or its processing status |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation/advanced` | Admin | Returns the Kafka receipt, confirmed historical incidents, and any saved brief or issue |
 | `GET / PUT / DELETE /api/v1/projects/{projectId}/regression-rules` | Admin | Reads, replaces, or resets project regression thresholds |
 
-List endpoints accept `limit` from 1 to 100 and a nonnegative `offset`. Defaults are 50 and 0. Key fields accept lowercase letters, digits, and hyphens separating segments. A repository uses GitHub's `owner/name` format.
+List endpoints accept `limit` from 1 to 100 and a nonnegative `offset`. Defaults are 50 and 0. Deployment search matches `q` anywhere in a service key, environment key, version, or commit SHA and is case-insensitive. Key fields accept lowercase letters, digits, and hyphens separating segments. A repository uses GitHub's `owner/name` format.
 
 ## Report a deployment from CI
 
@@ -149,6 +154,6 @@ The intake endpoint accepts the JSON contract above. A GitHub-hosted runner woul
 
 ## Release console
 
-Open [localhost:8080](http://localhost:8080) after starting the API, or use the configured `RELEASELENS_PORT`. Select **Connect API** and enter the same administrator token used for the project endpoints. The console serves its assets and calls the API on the same origin. It keeps the token in memory until disconnect or reload.
+Open [localhost:8080](http://localhost:8080) after starting the API, or use the configured `RELEASELENS_PORT`. Enter the same administrator token used for the project endpoints and select **Connect workspace**. The console serves its assets and calls the API on the same origin. It keeps the token in memory until disconnect or reload.
 
-The console opens in a labeled sample workspace for preview. Connecting replaces sample data with the selected project's deployments, investigation evidence, trace dependencies, and evaluation totals. Use `⌘ K` or `Ctrl K` to find a screen or release. The [pipeline guide](docs/PIPELINE.md) covers the data collected by each worker and how to configure advanced investigations.
+The console shows deployments, investigations, and evaluation results for the connected project. Use `⌘ K` or `Ctrl K` to find a screen or release. The [pipeline guide](docs/PIPELINE.md) covers the data collected by each worker and how to configure advanced investigations.

@@ -1,4 +1,4 @@
-# Contributing to ReleaseLens
+# Contributing to Aanvaya
 
 Open an issue to discuss a change or report a bug. Include a reproducible example, the expected behavior, and the relevant service or API route. Use the [implementation plan](docs/IMPLEMENTATION_PLAN.md) to find work that fits the current design.
 
@@ -16,7 +16,7 @@ Run the pipeline smoke check with Docker Compose, Python 3, and OpenSSL availabl
 bash scripts/pipeline-smoke.sh
 ```
 
-The script creates a temporary Compose project. It verifies deployment replay, Kafka delivery, worker reports, API access, Redis caching and fallback, and the authenticated Prometheus scrape. It also sends signed GitHub deployment events, versioned OTLP metrics, and Tempo traces to verify that a detected regression produces a reviewable investigation. It removes its containers and volumes at exit. If a default check port is occupied, set the corresponding `SMOKE_API_PORT`, `SMOKE_POSTGRES_PORT`, `SMOKE_KAFKA_PORT`, `SMOKE_PROMETHEUS_PORT`, or `SMOKE_OTLP_PORT` before running it.
+The script creates a temporary Compose project. It verifies authenticated and signed deployment intake, replay, outbox recovery after a Kafka outage, Prometheus and Tempo evidence, persisted investigations, and Redis fallback. It uses local GitHub and Ollama fixtures to test commit evidence and the optional LangGraph brief, including citation rejection and model outage behavior. It removes its containers and volumes at exit. If a default check port is occupied, set the corresponding `SMOKE_API_PORT`, `SMOKE_POSTGRES_PORT`, `SMOKE_KAFKA_PORT`, `SMOKE_PROMETHEUS_PORT`, or `SMOKE_OTLP_PORT` before running it.
 
 Run the console tests with Node.js 22 or newer.
 
