@@ -59,8 +59,18 @@ class TelemetryWorker {
         }
         Window before = query(job, job.baselineVersion(), job.deployedAt());
         Window after = query(job, job.version(), job.deployedAt().plusSeconds(job.windowSeconds()));
-        return Map.of("status", before.hasTraffic() && after.hasTraffic() ? "COLLECTED" : "INSUFFICIENT_DATA",
-                "windowSeconds", job.windowSeconds(), "metric", counter, "before", before, "after", after);
+        boolean matched = before.hasTraffic() && after.hasTraffic();
+        String missing = !before.hasTraffic() && !after.hasTraffic() ? "baseline and release"
+                : !before.hasTraffic() ? "baseline" : "release";
+        String reason = "No matched HTTP counter increase in the " + missing + " observation window";
+        if (!matched && !job.lastAttempt()) {
+            throw new EvidenceHttp.Unavailable(reason);
+        }
+        return matched
+                ? Map.of("status", "COLLECTED", "windowSeconds", job.windowSeconds(), "metric", counter,
+                        "before", before, "after", after)
+                : Map.of("status", "INSUFFICIENT_DATA", "windowSeconds", job.windowSeconds(), "metric", counter,
+                        "before", before, "after", after, "reason", reason);
     }
 
     private Window query(EvidenceJobs.Job job, String version, OffsetDateTime end) {

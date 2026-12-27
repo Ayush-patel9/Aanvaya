@@ -2,6 +2,8 @@
 
 ReleaseLens records successful deployments and exposes a release history for each project. The backend is a single Java 21 and Spring Boot API backed by PostgreSQL. See the [high-level design](docs/HLD.md) and [implementation plan](docs/IMPLEMENTATION_PLAN.md) for the service boundaries and remaining work.
 
+The [Phase 1 pilot guide](docs/PHASE_1_PILOT.md) covers the instrumented workload, telemetry preflight, and release evaluation.
+
 The [integration guide](docs/INTEGRATIONS.md) covers GitHub webhooks, the reusable GitHub Actions workflow, credentials, and the local OpenTelemetry and Prometheus stack.
 
 The [Kafka guide](docs/KAFKA.md) describes the deployment event contract, the transactional outbox, and how to enable the local broker and publisher.

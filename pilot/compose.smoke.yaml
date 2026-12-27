@@ -1,0 +1,12 @@
+services:
+  github-fixture:
+    image: python:3.13-alpine
+    command: ["python3", "/fixture.py"]
+    volumes:
+      - ./pilot/github_fixture.py:/fixture.py:ro
+  changes-worker:
+    environment:
+      RELEASELENS_GITHUB_API_URL: http://github-fixture:8000
+    depends_on:
+      github-fixture:
+        condition: service_started

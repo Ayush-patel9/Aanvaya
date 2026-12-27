@@ -2,5 +2,6 @@
 .env
 .local/
 target/
+__pycache__/
 .idea/
 *.iml

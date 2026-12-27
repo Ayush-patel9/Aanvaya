@@ -18,6 +18,7 @@ export function client(token) {
   }
   return {
     projects: signal => request('/projects?limit=100', { signal }),
+    settings: () => request('/console/settings'),
     workspace: async (project, signal) => {
       const path = `/projects/${project}`;
       const [deployments, summaries, evaluation] = await Promise.all([
@@ -27,6 +28,7 @@ export function client(token) {
       ]);
       return { deployments, summaries, evaluation };
     },
+    deployment: (project, id, signal) => request(`/projects/${project}/deployments/${id}`, { signal }),
     report: (project, id, signal) => request(`/projects/${project}/deployments/${id}/investigation`, { signal }),
     reviews: (project, id, signal) => request(`/projects/${project}/deployments/${id}/investigation/evaluation`, { signal }),
     review: (project, id, rank, body) => request(`/projects/${project}/deployments/${id}/investigation/evaluation/${rank}`, {

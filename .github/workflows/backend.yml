@@ -32,7 +32,7 @@ jobs:
       - name: Check pipeline script syntax
         run: |
           bash -n scripts/pipeline-smoke.sh
-          python3 -c "import ast, pathlib; ast.parse(pathlib.Path('scripts/verify-pipeline.py').read_text())"
+          python3 -c 'import ast,pathlib; [ast.parse(path.read_text()) for folder in ("scripts", "pilot") for path in pathlib.Path(folder).glob("*.py")]'
       - name: Check whitespace
         run: git show --format= --check HEAD
 
@@ -54,10 +54,10 @@ jobs:
   pipeline:
     name: Pipeline smoke check
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
-      - name: Check Kafka, worker reports, and Redis fallback
+      - name: Check Kafka, pilot evidence, retry paths, and Redis fallback
         run: bash scripts/pipeline-smoke.sh

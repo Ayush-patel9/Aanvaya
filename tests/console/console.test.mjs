@@ -96,3 +96,44 @@ test('review requests use PUT with a JSON body', async () => {
     globalThis.fetch = original;
   }
 });
+
+test('API investigation opens the candidate trace in Grafana and renders the saved verdict', () => {
+  const state = workspace();
+  const id = '0123456789abcdef0123456789abcdef';
+  Object.assign(state, {
+    api: true, grafanaUrl: 'https://staging.example/grafana/',
+    report: { status: 'COMPLETE', rootCauseAnalysis: {
+      status: 'HYPOTHESES_FOUND', candidates: [{ operation: 'inventory.reserve', releaseTraceIds: [id] }],
+    } },
+    reviews: [{ candidateRank: 1, verdict: 'CONFIRMED' }],
+  });
+  const html = investigations(state, state.deployments[0]);
+  const href = html.match(/href="(https:\/\/staging\.example[^"]+)"/)[1].replaceAll('&amp;', '&');
+  const url = new URL(href);
+  assert.equal(url.pathname, '/grafana/explore');
+  assert.equal(JSON.parse(url.searchParams.get('panes')).trace.queries[0].query, id);
+  assert.match(html, /value="CONFIRMED" selected/);
+  state.grafanaUrl = 'javascript:alert(1)';
+  assert.doesNotMatch(investigations(state, state.deployments[0]), /Open trace/);
+});
+
+test('pending investigations show retry context and escape failure reasons', () => {
+  const state = workspace();
+  state.report = {
+    status: 'PENDING', phase: 'EVIDENCE',
+    evidence: [{ kind: 'telemetry', status: 'RETRY_SCHEDULED', attempts: 1,
+      availableAt: '2026-01-01T00:00:00Z', reason: 'Prometheus <timeout>' }],
+  };
+  const html = investigations(state, state.deployments[0]);
+  assert.match(html, /Collecting evidence/);
+  assert.match(html, /1 attempts/);
+  assert.match(html, /Prometheus &lt;timeout&gt;/);
+});
+
+test('completed reports flag a changed predecessor from current deployment history', () => {
+  const state = workspace();
+  state.report = { status: 'COMPLETE', baselineDeploymentId: 'original' };
+  state.currentBaselineId = 'late-arrival';
+  assert.match(investigations(state, state.deployments[0]), /different predecessor/);
+  assert.equal(state.report.baselineDeploymentId, 'original');
+});

@@ -10,7 +10,7 @@ const sampleReviews = new Map();
 const state = {
   projects: [sampleProject], project: sampleProject, deployments: sampleDeployments,
   summaries: new Map(sampleSummaries.map(s => [s.deploymentId, s])), evaluation: null,
-  api: null, days: 7, service: '', environment: '', filter: '', queue: 'all',
+  api: null, grafanaUrl: '', days: 7, service: '', environment: '', filter: '', queue: 'all',
   report: null, reviews: [], detailError: '', workspaceError: '', node: null, menu: false,
 };
 let workspaceRequest;
@@ -96,7 +96,7 @@ async function loadDetail(force = false) {
   if (!force && key === detailKey) return;
   detailKey = key;
   detailRequest?.abort();
-  Object.assign(state, { report: null, reviews: [], detailError: '', node: null });
+  Object.assign(state, { report: null, reviews: [], currentBaselineId: undefined, detailError: '', node: null });
   if (!key) return;
   if (!state.api) {
     state.report = sampleReport(selected);
@@ -108,9 +108,19 @@ async function loadDetail(force = false) {
   try {
     const projectId = state.project.id;
     const report = await state.api.report(projectId, key, pending.signal);
-    const reviews = report.rootCauseAnalysis?.candidates?.length
-      ? await state.api.reviews(projectId, key, pending.signal) : [];
-    if (!pending.signal.aborted) Object.assign(state, { report, reviews });
+    const [reviews, current] = await Promise.all([
+      report.rootCauseAnalysis?.candidates?.length ? state.api.reviews(projectId, key, pending.signal) : [],
+      Object.hasOwn(report, 'baselineDeploymentId')
+        ? state.api.deployment(projectId, key, pending.signal).catch(() => null) : null,
+    ]);
+    if (!pending.signal.aborted) {
+      Object.assign(state, { report, reviews, currentBaselineId: current?.previousDeploymentId });
+      state.summaries.set(key, {
+        deploymentId: key, status: report.status, regressionStatus: report.regression?.status,
+        candidateCount: report.rootCauseAnalysis?.candidates?.length ?? 0,
+        dependencyStatus: report.dependencyGraph?.status,
+      });
+    }
   } catch (error) {
     if (!pending.signal.aborted) state.detailError = error.message;
   }
@@ -264,6 +274,7 @@ document.addEventListener('submit', async event => {
     if (form.id === 'connection-form') {
       const api = client(data.token.trim());
       const projects = await api.projects();
+      state.grafanaUrl = (await api.settings()).grafanaUrl;
       await loadWorkspace(projects[0], api, projects);
       toast('Connected to ReleaseLens');
     } else {

@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -30,7 +31,7 @@ class EvidenceHttp {
         try {
             var response = client.send(request.GET().build(), HttpResponse.BodyHandlers.ofByteArray());
             if (response.statusCode() != 200) {
-                throw new Unavailable("Upstream HTTP " + response.statusCode());
+                throw new Unavailable(uri.getHost() + " returned HTTP " + response.statusCode());
             }
             if (response.body().length > 4 * 1024 * 1024) {
                 throw new Unavailable("Upstream response exceeded 4 MiB");
@@ -39,8 +40,12 @@ class EvidenceHttp {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Evidence request interrupted", interrupted);
-        } catch (IOException | JacksonException failure) {
-            throw new Unavailable("Upstream request failed or returned invalid JSON");
+        } catch (HttpTimeoutException failure) {
+            throw new Unavailable("Request to " + uri.getHost() + " timed out");
+        } catch (IOException failure) {
+            throw new Unavailable("Request to " + uri.getHost() + " failed (" + failure.getClass().getSimpleName() + ")");
+        } catch (JacksonException failure) {
+            throw new Unavailable(uri.getHost() + " returned invalid JSON");
         }
     }
 
