@@ -1,0 +1,45 @@
+# Horizontal scaling overlay: runs multiple stateless API replicas behind Envoy
+# load balancing and scales pipeline workers using Kafka consumer groups and
+# PostgreSQL FOR UPDATE SKIP LOCKED job queues.
+#
+# Usage:
+#   docker compose -f compose.yaml -f compose.observability.yaml -f compose.kafka.yaml \
+#     -f compose.pipeline.yaml -f compose.edge.yaml -f compose.scale.yaml up -d --build
+services:
+  api:
+    deploy:
+      replicas: ${RELEASELENS_API_REPLICAS:-3}
+    environment:
+      RELEASELENS_RATE_LIMIT_ENABLED: "true"
+      RELEASELENS_JOB_QUEUE_ENABLED: "true"
+      RELEASELENS_IDEMPOTENCY_ENABLED: "true"
+      RELEASELENS_INVESTIGATION_CACHE_ENABLED: "true"
+      RELEASELENS_DEPLOYMENT_CACHE_ENABLED: "true"
+
+  telemetry-worker:
+    deploy:
+      replicas: ${RELEASELENS_TELEMETRY_REPLICAS:-2}
+
+  changes-worker:
+    deploy:
+      replicas: ${RELEASELENS_CHANGES_REPLICAS:-2}
+
+  investigation-worker:
+    deploy:
+      replicas: ${RELEASELENS_INVESTIGATION_REPLICAS:-2}
+
+  regression-worker:
+    deploy:
+      replicas: ${RELEASELENS_REGRESSION_REPLICAS:-2}
+
+  rca-worker:
+    deploy:
+      replicas: ${RELEASELENS_RCA_REPLICAS:-2}
+
+  dependency-worker:
+    deploy:
+      replicas: ${RELEASELENS_DEPENDENCY_REPLICAS:-2}
+
+  knowledge-worker:
+    deploy:
+      replicas: ${RELEASELENS_KNOWLEDGE_REPLICAS:-2}

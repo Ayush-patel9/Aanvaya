@@ -86,3 +86,17 @@ releaselens:
   ollama-url: ${RELEASELENS_OLLAMA_URL:}
   ollama-model: ${RELEASELENS_OLLAMA_MODEL:}
   langgraph-url: ${RELEASELENS_LANGGRAPH_URL:}
+  scalability:
+    instance-id: ${HOSTNAME:api-local}
+    circuit-breaker:
+      failure-threshold: ${RELEASELENS_CB_FAILURE_THRESHOLD:5}
+      open-duration-seconds: ${RELEASELENS_CB_OPEN_DURATION_SECONDS:15}
+      half-open-success-threshold: ${RELEASELENS_CB_HALF_OPEN_SUCCESS_THRESHOLD:2}
+    idempotency:
+      enabled: ${RELEASELENS_IDEMPOTENCY_ENABLED:true}
+      ttl-hours: ${RELEASELENS_IDEMPOTENCY_TTL_HOURS:24}
+    job-queue:
+      enabled: ${RELEASELENS_JOB_QUEUE_ENABLED:true}
+      poll-delay: ${RELEASELENS_JOB_QUEUE_POLL_DELAY:2s}
+      lease-seconds: ${RELEASELENS_JOB_QUEUE_LEASE_SECONDS:30}
+      batch-size: ${RELEASELENS_JOB_QUEUE_BATCH_SIZE:10}

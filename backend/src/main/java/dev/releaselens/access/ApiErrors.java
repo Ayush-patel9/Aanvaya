@@ -1,5 +1,6 @@
 package dev.releaselens.access;
 
+import dev.releaselens.resilience.CircuitOpenException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -21,5 +22,10 @@ class ApiErrors {
     @ExceptionHandler({DataAccessResourceFailureException.class, CannotCreateTransactionException.class})
     ProblemDetail databaseUnavailable() {
         return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, "Database temporarily unavailable");
+    }
+
+    @ExceptionHandler(CircuitOpenException.class)
+    ProblemDetail circuitOpen(CircuitOpenException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, exception.getMessage());
     }
 }

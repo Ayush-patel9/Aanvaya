@@ -7,7 +7,9 @@ import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
@@ -24,12 +26,19 @@ class EvidenceHttp {
 
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private final ObjectMapper json;
+    private final Map<String, CircuitBreaker> breakers = new ConcurrentHashMap<>();
 
     EvidenceHttp(ObjectMapper json) {
         this.json = json;
     }
 
     JsonNode get(URI uri, String token) {
+        String host = uri.getHost() == null ? "unknown" : uri.getHost();
+        CircuitBreaker breaker = breakers.computeIfAbsent(host,
+                ignored -> new CircuitBreaker(5, Duration.ofSeconds(15)));
+        if (!breaker.allowCall()) {
+            throw new Unavailable("Circuit breaker open for " + host);
+        }
         var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(REQUEST_TIMEOUT_SECONDS))
                 .header("Accept", "application/json")
                 .header("User-Agent", "ReleaseLens");
@@ -41,26 +50,34 @@ class EvidenceHttp {
         try {
             var response = pending.get(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             if (response.statusCode() != 200) {
-                throw new Unavailable(uri.getHost() + " returned HTTP " + response.statusCode());
+                if (response.statusCode() >= 500) breaker.recordFailure();
+                else breaker.recordSuccess();
+                throw new Unavailable(host + " returned HTTP " + response.statusCode());
             }
             var body = json.readTree(response.body());
             if (body == null || !body.isObject()) {
+                breaker.recordFailure();
                 throw new Unavailable("Upstream returned no JSON object");
             }
+            breaker.recordSuccess();
             return body;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
+            breaker.recordFailure();
             throw new IllegalStateException("Evidence request interrupted", interrupted);
         } catch (ExecutionException failure) {
+            breaker.recordFailure();
             // HttpClient can wrap a body subscriber's failure in an IOException.
             for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
                 if (cause instanceof Unavailable unavailable) throw unavailable;
             }
-            throw new Unavailable("Request to " + uri.getHost() + " failed");
+            throw new Unavailable("Request to " + host + " failed");
         } catch (TimeoutException timeout) {
-            throw new Unavailable("Request to " + uri.getHost() + " timed out");
+            breaker.recordFailure();
+            throw new Unavailable("Request to " + host + " timed out");
         } catch (JacksonException failure) {
-            throw new Unavailable(uri.getHost() + " returned invalid JSON");
+            breaker.recordFailure();
+            throw new Unavailable(host + " returned invalid JSON");
         } finally {
             if (!pending.isDone()) pending.cancel(true);
         }

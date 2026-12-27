@@ -251,6 +251,17 @@ class SecurityFeaturesTest {
         RateLimitFilter rateLimitFilter() {
             return new RateLimitFilter(emptyRedisProvider(), true, 10, 120, 60, 180);
         }
+
+        @Bean
+        dev.releaselens.scalability.IdempotencyFilter idempotencyFilter() {
+            return new dev.releaselens.scalability.IdempotencyFilter(
+                    mock(dev.releaselens.scalability.IdempotencyService.class), false);
+        }
+
+        @Bean
+        dev.releaselens.scalability.InstanceHeaderFilter instanceHeaderFilter() {
+            return new dev.releaselens.scalability.InstanceHeaderFilter("api-test-1");
+        }
     }
 
     @Test
