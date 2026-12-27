@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import dev.releaselens.reliability.RequestLoggingFilter;
 import dev.releaselens.scalability.IdempotencyFilter;
 import dev.releaselens.scalability.InstanceHeaderFilter;
 import jakarta.servlet.DispatcherType;
@@ -51,7 +52,8 @@ class ApiSecurity {
             SessionService sessions,
             RateLimitFilter rateLimitFilter,
             IdempotencyFilter idempotencyFilter,
-            InstanceHeaderFilter instanceHeaderFilter) throws Exception {
+            InstanceHeaderFilter instanceHeaderFilter,
+            RequestLoggingFilter requestLoggingFilter) throws Exception {
         byte[] adminDigest = adminToken.isBlank() ? null : BearerTokens.digest(adminToken);
         byte[] metricsDigest = metricsToken.isBlank() ? null : BearerTokens.digest(metricsToken);
         if (!adminToken.isBlank() && adminToken.equals(metricsToken)) {
@@ -142,6 +144,7 @@ class ApiSecurity {
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/**").hasAnyRole("ADMIN", "OPERATOR")
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/**").hasAnyRole("ADMIN", "OPERATOR")
                         .anyRequest().denyAll())
+                .addFilterBefore(requestLoggingFilter, AnonymousAuthenticationFilter.class)
                 .addFilterBefore(instanceHeaderFilter, AnonymousAuthenticationFilter.class)
                 .addFilterBefore(authenticationFilter, AnonymousAuthenticationFilter.class)
                 .addFilterAfter(rateLimitFilter, authenticationFilter.getClass())

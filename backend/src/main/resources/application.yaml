@@ -7,6 +7,13 @@ spring:
     password: ${POSTGRES_PASSWORD}
     hikari:
       connection-timeout: 3000
+      validation-timeout: 2000
+      data-source-properties:
+        connectTimeout: 5
+        socketTimeout: 15
+        options: -c statement_timeout=15000
+  transaction:
+    default-timeout: 30s
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
@@ -19,6 +26,8 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+    async:
+      request-timeout: 90s
   kafka:
     bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:9092}
     producer:
@@ -34,12 +43,31 @@ spring:
 server:
   address: ${RELEASELENS_BIND_ADDRESS:127.0.0.1}
   port: ${RELEASELENS_PORT:8080}
+  tomcat:
+    connection-timeout: 10s
+    keep-alive-timeout: 30s
+
+logging:
+  structured:
+    format:
+      console: ${RELEASELENS_LOG_FORMAT:logstash}
+  level:
+    root: INFO
+    dev.releaselens: INFO
 
 management:
   endpoints:
     web:
       exposure:
         include: health,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+      percentiles:
+        http.server.requests: 0.5, 0.95, 0.99
+      slo:
+        http.server.requests: 50ms, 100ms, 250ms, 500ms, 1s, 2s, 5s
   tracing:
     sampling:
       probability: ${RELEASELENS_TRACE_SAMPLE_RATE:0.1}
@@ -100,3 +128,8 @@ releaselens:
       poll-delay: ${RELEASELENS_JOB_QUEUE_POLL_DELAY:2s}
       lease-seconds: ${RELEASELENS_JOB_QUEUE_LEASE_SECONDS:30}
       batch-size: ${RELEASELENS_JOB_QUEUE_BATCH_SIZE:10}
+  reliability:
+    rollback-signing-key: ${RELEASELENS_ROLLBACK_SIGNING_KEY:}
+    api-timeout-ms: ${RELEASELENS_API_TIMEOUT_MS:10000}
+    upstream-connect-timeout-ms: ${RELEASELENS_UPSTREAM_CONNECT_TIMEOUT_MS:5000}
+    upstream-read-timeout-ms: ${RELEASELENS_UPSTREAM_READ_TIMEOUT_MS:80000}
