@@ -1,0 +1,42 @@
+groups:
+  - name: aanvaya-reliability
+    interval: 30s
+    rules:
+      - record: aanvaya:http_request_duration_seconds:p95
+        expr: histogram_quantile(0.95, sum by (le, uri, method) (rate(http_server_requests_seconds_bucket[5m])))
+
+      - record: aanvaya:http_request_duration_seconds:p99
+        expr: histogram_quantile(0.99, sum by (le, uri, method) (rate(http_server_requests_seconds_bucket[5m])))
+
+      - record: aanvaya:http_error_rate:5m
+        expr: |
+          sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(http_server_requests_seconds_count[5m])), 0.001)
+
+      - alert: AanvayaHighP95Latency
+        expr: aanvaya:http_request_duration_seconds:p95{uri=~"/api/v1/.*"} > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High p95 API latency on {{ $labels.method }} {{ $labels.uri }}"
+          description: "p95 latency has exceeded 500ms for 5 minutes (current: {{ $value }}s)."
+
+      - alert: AanvayaCriticalP95Latency
+        expr: aanvaya:http_request_duration_seconds:p95{uri=~"/api/v1/.*"} > 2.0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Critical p95 API latency on {{ $labels.method }} {{ $labels.uri }}"
+          description: "p95 latency has exceeded 2s for 2 minutes (current: {{ $value }}s)."
+
+      - alert: AanvayaHighErrorRate
+        expr: aanvaya:http_error_rate:5m > 0.02
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High 5xx error rate on Aanvaya API"
+          description: "HTTP 5xx error rate has exceeded 2% over 5 minutes (current: {{ $value }})."

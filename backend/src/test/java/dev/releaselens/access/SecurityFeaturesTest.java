@@ -262,6 +262,17 @@ class SecurityFeaturesTest {
         dev.releaselens.scalability.InstanceHeaderFilter instanceHeaderFilter() {
             return new dev.releaselens.scalability.InstanceHeaderFilter("api-test-1");
         }
+
+        @Bean
+        dev.releaselens.reliability.LatencyMetrics latencyMetrics() {
+            return new dev.releaselens.reliability.LatencyMetrics();
+        }
+
+        @Bean
+        dev.releaselens.reliability.RequestLoggingFilter requestLoggingFilter(
+                dev.releaselens.reliability.LatencyMetrics latencyMetrics) {
+            return new dev.releaselens.reliability.RequestLoggingFilter(latencyMetrics, "api-test-1", 10_000L);
+        }
     }
 
     @Test
