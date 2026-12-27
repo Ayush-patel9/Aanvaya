@@ -62,8 +62,19 @@ management:
 
 releaselens:
   grafana-url: ${RELEASELENS_GRAFANA_URL:http://localhost:3000}
-  admin-token: ${RELEASELENS_ADMIN_TOKEN}
+  admin-token: ${RELEASELENS_ADMIN_TOKEN:}
   metrics-token: ${RELEASELENS_METRICS_TOKEN:}
+  security:
+    bootstrap-admin-username: ${RELEASELENS_ADMIN_USERNAME:}
+    bootstrap-admin-password: ${RELEASELENS_ADMIN_PASSWORD:}
+    cookie-secure: ${RELEASELENS_COOKIE_SECURE:auto}
+    session-ttl-seconds: ${RELEASELENS_SESSION_TTL_SECONDS:43200}
+    rate-limit:
+      enabled: ${RELEASELENS_RATE_LIMIT_ENABLED:true}
+      auth-per-minute: ${RELEASELENS_RATE_LIMIT_AUTH_PER_MINUTE:10}
+      ingest-per-minute: ${RELEASELENS_RATE_LIMIT_INGEST_PER_MINUTE:120}
+      write-per-minute: ${RELEASELENS_RATE_LIMIT_WRITE_PER_MINUTE:60}
+      read-per-minute: ${RELEASELENS_RATE_LIMIT_READ_PER_MINUTE:180}
   github-webhook-key: ${RELEASELENS_GITHUB_WEBHOOK_KEY:}
   investigation-cache-enabled: ${RELEASELENS_INVESTIGATION_CACHE_ENABLED:false}
   deployment-cache-enabled: ${RELEASELENS_DEPLOYMENT_CACHE_ENABLED:${RELEASELENS_INVESTIGATION_CACHE_ENABLED:false}}
