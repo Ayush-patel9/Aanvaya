@@ -61,6 +61,7 @@ management:
       show-details: never
 
 releaselens:
+  grafana-url: ${RELEASELENS_GRAFANA_URL:http://localhost:3000}
   admin-token: ${RELEASELENS_ADMIN_TOKEN}
   metrics-token: ${RELEASELENS_METRICS_TOKEN:}
   github-webhook-key: ${RELEASELENS_GITHUB_WEBHOOK_KEY:}

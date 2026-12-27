@@ -22,6 +22,7 @@ RELEASELENS_PORT=$RELEASELENS_SMOKE_API_PORT
 PROMETHEUS_PORT=$RELEASELENS_SMOKE_PROMETHEUS_PORT
 OTLP_HTTP_PORT=${SMOKE_OTLP_PORT:-14321}
 GRAFANA_PORT=${SMOKE_GRAFANA_PORT:-13000}
+TEMPO_PORT=${SMOKE_TEMPO_PORT:-13200}
 SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092
 RELEASELENS_ADMIN_TOKEN=$RELEASELENS_SMOKE_ADMIN_TOKEN
 RELEASELENS_METRICS_TOKEN=$(openssl rand -hex 32)
@@ -42,7 +43,7 @@ set +a
 
 stack() {
     docker compose --project-name "$RELEASELENS_SMOKE_PROJECT" --env-file "$config" \
-        -f compose.yaml -f compose.observability.yaml -f compose.kafka.yaml -f compose.pipeline.yaml "$@"
+        -f compose.yaml -f compose.observability.yaml -f compose.kafka.yaml -f compose.pipeline.yaml -f pilot/compose.smoke.yaml "$@"
 }
 
 cleanup() {

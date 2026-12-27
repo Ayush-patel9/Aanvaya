@@ -36,7 +36,7 @@ class InvestigationController {
         this.cacheEnabled = cacheEnabled;
     }
 
-    record InvestigationRow(boolean queued, String report) {}
+    record InvestigationRow(boolean queued, String report, String progress) {}
 
     record InvestigationSummary(UUID deploymentId, String status, String regressionStatus,
             int candidateCount, String dependencyStatus) {}
@@ -66,9 +66,39 @@ class InvestigationController {
             return ResponseEntity.ok(cached);
         }
         var row = jdbc.sql("""
-                SELECT o.deployment_id IS NOT NULL AS queued, i.report::text AS report
+                SELECT o.deployment_id IS NOT NULL AS queued, i.report::text AS report,
+                    CASE WHEN i.deployment_id IS NULL AND o.deployment_id IS NOT NULL THEN
+                        jsonb_build_object(
+                            'deploymentId', d.id, 'status', 'PENDING',
+                            'receivedAt', d.received_at, 'publishedAt', o.published_at,
+                            'phase', CASE WHEN o.published_at IS NULL THEN 'OUTBOX'
+                                WHEN r.deployment_id IS NULL THEN 'KAFKA_CONSUMER'
+                                WHEN evidence.pending = 0 THEN 'ASSEMBLY' ELSE 'EVIDENCE' END,
+                            'overdue', r.deployment_id IS NULL
+                                AND COALESCE(o.published_at, d.received_at) < now() - interval '60 seconds',
+                            'evidence', COALESCE(evidence.jobs, '[]'::jsonb)
+                        )::text END AS progress
                 FROM deployments d LEFT JOIN deployment_outbox o ON o.deployment_id = d.id
                 LEFT JOIN investigations i ON i.deployment_id = d.id
+                LEFT JOIN pipeline_runs r ON r.deployment_id = d.id
+                LEFT JOIN LATERAL (
+                    SELECT count(*) FILTER (WHERE e.result IS NULL) AS pending,
+                        jsonb_agg(jsonb_build_object(
+                            'kind', e.kind, 'attempts', e.attempts, 'availableAt', e.available_at,
+                            'status', COALESCE(e.result->>'status', CASE
+                                WHEN prerequisite.kind IS NOT NULL AND prerequisite.result IS NULL THEN 'BLOCKED'
+                                WHEN e.available_at > now() AND e.attempts > 0 THEN 'RETRY_SCHEDULED'
+                                WHEN e.available_at > now() THEN 'SCHEDULED'
+                                WHEN e.available_at < now() - interval '60 seconds' THEN 'OVERDUE'
+                                ELSE 'DUE' END),
+                            'reason', CASE WHEN e.result IS NULL THEN e.last_error ELSE e.result->>'reason' END,
+                            'waitsFor', CASE WHEN prerequisite.result IS NULL THEN prerequisite.kind END
+                        ) ORDER BY e.kind) AS jobs
+                    FROM pipeline_evidence e LEFT JOIN pipeline_evidence prerequisite
+                        ON prerequisite.deployment_id = e.deployment_id AND prerequisite.kind = CASE e.kind
+                            WHEN 'regression' THEN 'telemetry' WHEN 'rca' THEN 'regression' END
+                    WHERE e.deployment_id = r.deployment_id
+                ) evidence ON i.deployment_id IS NULL
                 WHERE d.project_id = :project AND d.id = :deployment
                 """)
                 .param("project", projectId)
@@ -83,7 +113,7 @@ class InvestigationController {
         }
         if (row.queued()) {
             return ResponseEntity.accepted().header("Retry-After", "10")
-                    .body(Map.of("deploymentId", deploymentId, "status", "PENDING"));
+                    .body(json.readTree(row.progress()));
         }
         return ResponseEntity.ok(Map.of("deploymentId", deploymentId, "status", "NOT_QUEUED"));
     }

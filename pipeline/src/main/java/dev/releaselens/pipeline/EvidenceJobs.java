@@ -4,6 +4,8 @@ import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -11,6 +13,8 @@ import tools.jackson.databind.ObjectMapper;
 
 @Component
 class EvidenceJobs {
+    private static final Logger LOG = LoggerFactory.getLogger(EvidenceJobs.class);
+    private static final int MAX_ATTEMPTS = 3;
     private final JdbcClient jdbc;
     private final TransactionTemplate transactions;
     private final ObjectMapper json;
@@ -23,7 +27,11 @@ class EvidenceJobs {
 
     record Job(UUID deploymentId, UUID projectId, String repository, String serviceKey, String environmentKey, String version,
             String commitSha, OffsetDateTime deployedAt, String baselineVersion, String baselineCommitSha,
-            int windowSeconds, int attempts, String telemetryResult, String regressionResult, String regressionRules) {}
+            int windowSeconds, int attempts, String telemetryResult, String regressionResult, String regressionRules) {
+        boolean lastAttempt() {
+            return attempts >= MAX_ATTEMPTS - 1;
+        }
+    }
 
     void process(String kind, Function<Job, Map<String, Object>> collect) {
         for (int index = 0; index < 10; index++) {
@@ -62,13 +70,17 @@ class EvidenceJobs {
         try {
             result = collect.apply(job);
         } catch (EvidenceHttp.Unavailable unavailable) {
-            if (job.attempts() < 2) {
+            LOG.warn("Evidence {} failed for deployment {} on attempt {}: {}",
+                    kind, job.deploymentId(), job.attempts() + 1, unavailable.getMessage());
+            if (!job.lastAttempt()) {
                 jdbc.sql("""
                         UPDATE pipeline_evidence
-                        SET attempts = attempts + 1, available_at = now() + :delay * interval '1 second'
+                        SET attempts = attempts + 1, available_at = now() + :delay * interval '1 second',
+                            last_error = :reason
                         WHERE deployment_id = :id AND kind = :kind
                         """)
                         .param("delay", 15 * (job.attempts() + 1))
+                        .param("reason", unavailable.getMessage())
                         .param("id", job.deploymentId())
                         .param("kind", kind)
                         .update();

@@ -41,7 +41,7 @@ class EvidenceHttp {
         try {
             var response = pending.get(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             if (response.statusCode() != 200) {
-                throw new Unavailable("Upstream HTTP " + response.statusCode());
+                throw new Unavailable(uri.getHost() + " returned HTTP " + response.statusCode());
             }
             var body = json.readTree(response.body());
             if (body == null || !body.isObject()) {
@@ -56,11 +56,11 @@ class EvidenceHttp {
             for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
                 if (cause instanceof Unavailable unavailable) throw unavailable;
             }
-            throw new Unavailable("Upstream request failed");
+            throw new Unavailable("Request to " + uri.getHost() + " failed");
         } catch (TimeoutException timeout) {
-            throw new Unavailable("Upstream request timed out");
+            throw new Unavailable("Request to " + uri.getHost() + " timed out");
         } catch (JacksonException failure) {
-            throw new Unavailable("Upstream returned invalid JSON");
+            throw new Unavailable(uri.getHost() + " returned invalid JSON");
         } finally {
             if (!pending.isDone()) pending.cancel(true);
         }

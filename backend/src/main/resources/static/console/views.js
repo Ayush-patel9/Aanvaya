@@ -136,8 +136,31 @@ export function deploymentResults(state) {
   return releaseTable(state, releases, `${releases.length} of ${state.deployments.length} deployments`);
 }
 
-const traceLinks = (ids = []) => ids.length ? `<div class="trace-list">${ids.slice(0, 5).map(id =>
-  `<button type="button" class="btn mono" data-copy="${escape(id)}" title="Copy trace ID ${escape(id)}">${icon('copy', 12)}${escape(id.slice(0, 10))}…</button>`).join('')}</div>` : '';
+function traceExplore(base, id) {
+  if (!/^[0-9a-f]{16,32}$/i.test(id)) return '';
+  try {
+    const url = new URL(base);
+    if (!['https:', 'http:'].includes(url.protocol)) return '';
+    url.pathname = url.pathname.replace(/\/$/, '') + '/explore';
+    url.search = new URLSearchParams({
+      schemaVersion: '1',
+      panes: JSON.stringify({ trace: {
+        datasource: 'releaselens-tempo',
+        queries: [{ refId: 'A', datasource: { type: 'tempo', uid: 'releaselens-tempo' }, queryType: 'traceId', query: id }],
+        range: { from: 'now-72h', to: 'now' },
+      } }),
+    });
+    return url.href;
+  } catch {
+    return '';
+  }
+}
+
+const traceLinks = (ids = [], base) => ids.length ? `<div class="trace-list">${ids.slice(0, 5).map(id => {
+  const url = traceExplore(base, id);
+  return `${url ? `<a class="btn" href="${escape(url)}" target="_blank" rel="noopener noreferrer">Open trace ${icon('external', 13)}</a>` : ''}
+    <button type="button" class="btn mono" data-copy="${escape(id)}" title="Copy trace ID ${escape(id)}">${icon('copy', 12)}${escape(id.slice(0, 10))}…</button>`;
+}).join('')}</div>` : '';
 const reviewForm = (rank, review) => `<form class="review-form" data-review="${rank}">
   <select name="verdict" aria-label="Verdict for hypothesis ${rank}" required>
     <option value="">Verdict</option>${['CONFIRMED', 'REJECTED', 'UNSURE'].map(verdict =>
@@ -172,7 +195,14 @@ function investigationDetail(state, selected) {
   if (!selected) return empty('Select a deployment', 'Investigation evidence will appear here.');
   if (!state.report) return empty('Loading evidence…');
   const { report } = state;
-  if (report.status === 'PENDING') return `<div class="panel-body">${empty('Analysis in progress', 'Telemetry and trace evidence are collected after the observation window.')}${button('Check again', 'refresh', 'reload-detail')}</div>`;
+  if (report.status === 'PENDING') return `<div class="panel-body">
+    ${empty(report.overdue ? 'Investigation overdue' : 'Analysis in progress', ({ OUTBOX: 'Waiting for Kafka publication', KAFKA_CONSUMER: 'Waiting for the Kafka consumer',
+      ASSEMBLY: 'Waiting for report assembly', EVIDENCE: 'Collecting evidence' })[report.phase])}
+    ${report.receivedAt ? `<p class="muted">Received ${date(report.receivedAt)}${report.publishedAt ? ` · published ${date(report.publishedAt)}` : ''}</p>` : ''}
+    ${report.evidence?.length ? `<ul>${report.evidence.map(job => `<li>${escape(job.kind)} · ${badge(job.status)}
+      · ${num(job.attempts)} attempts · due ${date(job.availableAt)}
+      ${job.waitsFor ? `· waiting for ${escape(job.waitsFor)}` : ''} ${escape(job.reason ?? '')}</li>`).join('')}</ul>` : ''}
+    ${button('Check again', 'refresh', 'reload-detail')}</div>`;
   if (report.status === 'NOT_QUEUED') return empty('No investigation queued', 'This release predates investigation processing.');
   const before = report.telemetry?.before;
   const after = report.telemetry?.after;
@@ -183,26 +213,37 @@ function investigationDetail(state, selected) {
   const candidates = report.rootCauseAnalysis?.candidates ?? [];
   const comparison = report.changes?.compareUrl;
   return `<div class="panel-body">
+      ${report.comparisonAmbiguity ? `<p class="notice">${escape(report.comparisonAmbiguity)}</p>` : ''}
+      ${!report.comparisonAmbiguity && state.currentBaselineId !== undefined && state.currentBaselineId !== report.baselineDeploymentId
+        ? '<p class="notice">Deployment history now shows a different predecessor than the baseline evaluated in this report.</p>' : ''}
+      ${report.release ? `<p class="muted">Baseline ${escape(report.baseline?.version ?? 'Unavailable')} ${escape(report.baseline?.commitSha ?? '')}<br>
+        Release ${escape(report.release.version)} ${escape(report.release.commitSha)}</p>` : ''}
       <section class="evidence"><div class="inline"><h3>Rollout signals</h3>${badge(report.regression?.status)}</div>
         ${before && after ? `<div class="table-scroll evidence-metrics"><table><thead><tr><th>Signal</th><th>Baseline${baselineVersion ? `<br><small>${escape(baselineVersion)}</small>` : ''}</th><th>After rollout${releaseVersion ? `<br><small>${escape(releaseVersion)}</small>` : ''}</th></tr></thead><tbody>
           <tr><td>HTTP 5xx rate</td><td>${pct(before.serverErrorRate)}</td><td>${pct(after.serverErrorRate)}</td></tr>
           <tr><td>p95 latency</td><td>${millis(before.p95LatencySeconds)}</td><td>${millis(after.p95LatencySeconds)}</td></tr>
           <tr><td>Requests</td><td>${num(before.requestCount)}</td><td>${num(after.requestCount)}</td></tr></tbody></table></div>`
     : `<p class="muted">${escape(report.telemetry?.reason ?? report.regression?.reason ?? 'No matched telemetry windows are available.')}</p>`}
+        ${before && after && report.telemetry.reason ? `<p class="muted">${escape(report.telemetry.reason)}</p>` : ''}
         ${errorSignal?.method === 'ONE_SIDED_TWO_PROPORTION_Z_TEST' ? `<p class="muted">HTTP 5xx ${badge(errorSignal.status)}
           ${escape(errorSignal.reason ?? (errorSignal.zScore == null ? '' : `One-sided z = ${errorSignal.zScore.toFixed(2)} · cutoff ${errorSignal.criticalZ.toFixed(2)}`))}</p>` : ''}
         ${latencySignal?.method === 'P95_THRESHOLD' ? `<p class="muted">p95 threshold ${badge(latencySignal.status)}</p>` : ''}
+        ${before && after && report.regression?.reason && !report.comparisonAmbiguity
+          ? `<p class="muted">${escape(report.regression.reason)}</p>` : ''}
       </section>
       <section class="evidence"><div class="inline"><h3>Ranked hypotheses</h3>${badge(report.rootCauseAnalysis?.status)}</div>
         ${report.rootCauseAnalysis?.rankingMethod === 'XGBOOST'
           ? `<small>XGBoost model ${escape(report.rootCauseAnalysis.modelVersion)}</small>` : ''}
+        ${report.rootCauseAnalysis?.reason ? `<p class="muted">${escape(report.rootCauseAnalysis.reason)}</p>` : ''}
         ${candidates.length ? candidates.map((candidate, index) => `<div class="evidence">
           <h3>${index + 1}. ${escape(candidate.operation)}</h3>
           <small>${num(candidate.releaseTraceCount)} matching release traces · ${num(candidate.baselineTraceCount)} in baseline · ${escape(candidate.signal?.replaceAll('_', ' ').toLowerCase())}</small>
-          ${traceLinks(candidate.releaseTraceIds)}${reviewForm(index + 1, state.reviews.find(r => r.candidateRank === index + 1))}
+          ${traceLinks(candidate.releaseTraceIds, state.api && state.grafanaUrl)}${reviewForm(index + 1, state.reviews.find(r => r.candidateRank === index + 1))}
         </div>`).join('') : `<p class="muted">No ranked causes for this deployment.</p>`}</section>
       <section class="evidence"><div class="inline"><h3>Changed files</h3>
-        ${comparison?.startsWith('https://github.com/') ? `<a class="btn ghost" href="${escape(comparison)}" target="_blank" rel="noopener noreferrer">Compare commits ${icon('external', 13)}</a>` : badge(report.changes?.status)}</div>
+        ${badge(report.changes?.status)}
+        ${comparison?.startsWith('https://github.com/') ? `<a class="btn ghost" href="${escape(comparison)}" target="_blank" rel="noopener noreferrer">Compare commits ${icon('external', 13)}</a>` : ''}</div>
+        ${report.changes?.reason ? `<p class="muted">${escape(report.changes.reason)}</p>` : ''}
         ${report.changes?.files?.length ? `<ul class="files mono">${report.changes.files.map(f => `<li>${escape(f.path)}</li>`).join('')}</ul>` : '<p class="muted">No changed files in the report.</p>'}</section>
       ${advancedEvidence(state)}
       <a class="btn" href="${route('dependencies', selected.id)}">${icon('graph', 15)} View dependencies</a>

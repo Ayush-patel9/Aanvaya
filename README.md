@@ -24,6 +24,7 @@ Start with the core API and PostgreSQL to record releases. Enable the pipeline s
 | [GitHub and observability](docs/INTEGRATIONS.md) | Configure webhooks, CI reporting, credentials, and application telemetry |
 | [Kafka event contract](docs/KAFKA.md) | Understand outbox delivery, replay, and event fields |
 | [Investigation pipeline](docs/PIPELINE.md) | Run the workers, read reports, and troubleshoot missing evidence |
+| [Phase 1 pilot](docs/PHASE_1_PILOT.md) | Run the instrumented workload, verify telemetry, and score the pilot |
 | [Implementation plan](docs/IMPLEMENTATION_PLAN.md) | Track shipped capabilities and remaining work |
 | [Maintainer guide](CONTRIBUTING.md) | Run checks and update the protected branch |
 

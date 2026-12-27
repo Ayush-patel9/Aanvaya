@@ -71,7 +71,7 @@ GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation
 | `200 NOT_QUEUED` | The deployment predates outbox support. |
 | `404` | There is no deployment with that ID in the requested project. |
 
-The baseline is the latest earlier deployment for the same project, service, and environment when the run is created. All evidence stages use that baseline. New reports include the baseline and release versions, commit SHAs, and deployment times. A matching Kafka redelivery reuses the existing run. Evidence requests that fail are retried before the report records that source as unavailable.
+The baseline is the latest earlier deployment for the same project, service, and environment when the run is created. All evidence stages use that baseline. New reports include the baseline and release versions, commit SHAs, and deployment times. A matching Kafka redelivery reuses the existing run. Evidence requests that fail are retried before the report records that source as unavailable. The investigation API and console expose pending stages, due times, and retry reasons. At assembly, the pipeline checks the baseline snapshot against current deployment history and records ambiguity if late arrivals or overlapping observation windows prevent a reliable comparison. See the [Phase 1 pilot](PHASE_1_PILOT.md).
 
 ## Follow a deployment through the pipeline
 

@@ -10,6 +10,7 @@ services:
       RELEASELENS_ADMIN_TOKEN: ${RELEASELENS_ADMIN_TOKEN:?Set RELEASELENS_ADMIN_TOKEN in .env}
       RELEASELENS_BIND_ADDRESS: 0.0.0.0
       RELEASELENS_PORT: 8080
+      RELEASELENS_GRAFANA_URL: ${RELEASELENS_GRAFANA_URL:-http://localhost:${GRAFANA_PORT:-3000}}
       RELEASELENS_METRICS_TOKEN: ${RELEASELENS_METRICS_TOKEN:?Set RELEASELENS_METRICS_TOKEN in .env}
       RELEASELENS_GITHUB_ISSUES_TOKEN: ${RELEASELENS_GITHUB_ISSUES_TOKEN:-}
       RELEASELENS_OLLAMA_URL: ${RELEASELENS_OLLAMA_URL:-}
@@ -38,6 +39,8 @@ services:
   tempo:
     image: grafana/tempo:2.9.0
     command: ["-config.file=/etc/tempo.yaml"]
+    ports:
+      - "127.0.0.1:${TEMPO_PORT:-3200}:3200"
     volumes:
       - ./observability/tempo.yaml:/etc/tempo.yaml:ro
       - tempo-data:/var/tempo

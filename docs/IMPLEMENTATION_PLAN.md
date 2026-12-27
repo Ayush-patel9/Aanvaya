@@ -2,6 +2,8 @@
 
 The first milestone ends with a successful deployment report committed to PostgreSQL and available through the release-history API. An empty installation has an empty catalog and no generated release records.
 
+The [Phase 1 pilot](PHASE_1_PILOT.md) covers the release-to-investigation workflow and its evaluation. Live integration remains tracked below.
+
 ## 1. Establish the core backend
 
 - [x] Add one Java 21 Spring Boot backend with catalog, deployment, and access-control packages.

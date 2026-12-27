@@ -12,7 +12,6 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 class TempoTraces {
     private static final long TRACE_LOOKBACK_SECONDS = 600;
-    private static final long TRACE_INGESTION_GRACE_SECONDS = 120;
     private final EvidenceHttp http;
     private final ObjectMapper json;
     private final String baseUrl;
@@ -31,10 +30,11 @@ class TempoTraces {
                 """.formatted(json.writeValueAsString(job.projectId()), json.writeValueAsString(job.serviceKey()),
                 json.writeValueAsString(job.environmentKey()), json.writeValueAsString(version),
                 additionalFilter, projection).strip() + " with (most_recent=true)";
-        // Tempo searches trace blocks. Include traces that started early or arrived late
-        // and let consumers enforce the exact window on the returned spans.
+        // Include traces that started before the window. Bound the upper search time
+        // so newer traffic cannot crowd the sampled window out of the result.
         URI uri = URI.create(baseUrl + "/api/search?q=" + URLEncoder.encode(query, StandardCharsets.UTF_8)
-                + "&start=" + from.minusSeconds(TRACE_LOOKBACK_SECONDS).getEpochSecond() + "&end=" + (Math.min(to.plusSeconds(TRACE_INGESTION_GRACE_SECONDS).getEpochSecond(), Instant.now().getEpochSecond()) + 1)
+                + "&start=" + from.minusSeconds(TRACE_LOOKBACK_SECONDS).getEpochSecond()
+                + "&end=" + (to.getEpochSecond() + 1)
                 + "&limit=" + limit + "&spss=" + spansPerTrace);
         var result = http.get(uri, "");
         var traces = result.path("traces");

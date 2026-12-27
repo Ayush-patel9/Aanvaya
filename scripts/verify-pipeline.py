@@ -4,12 +4,22 @@ import hmac
 import json
 import os
 import subprocess
+import sys
 import time
+from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "pilot"))
+from evaluate import evaluate
+from load import drive
 
 
 API = f"http://127.0.0.1:{os.environ['RELEASELENS_SMOKE_API_PORT']}"
@@ -18,7 +28,7 @@ ADMIN = os.environ["RELEASELENS_SMOKE_ADMIN_TOKEN"]
 COMPOSE = [
     "docker", "compose", "--project-name", os.environ["RELEASELENS_SMOKE_PROJECT"],
     "--env-file", os.environ["RELEASELENS_SMOKE_ENV"], "-f", "compose.yaml",
-    "-f", "compose.observability.yaml", "-f", "compose.kafka.yaml", "-f", "compose.pipeline.yaml",
+    "-f", "compose.observability.yaml", "-f", "compose.kafka.yaml", "-f", "compose.pipeline.yaml", "-f", "pilot/compose.smoke.yaml",
 ]
 
 
@@ -234,6 +244,186 @@ def verify_evaluation(project_url, report_url):
     assert summary["reviewed"] == 1 and summary["topCandidateConfirmationRate"] == 0
 
 
+def enroll(slug):
+    _, project = request(f"{API}/api/v1/projects", (201,), ADMIN, {
+        "slug": slug, "name": slug, "repository": "releaselens/ci",
+    })
+    project_id = project["project"]["id"]
+    project_url = f"{API}/api/v1/projects/{project_id}"
+    request(project_url + "/services", (201,), ADMIN, {"key": "checkout"})
+    request(project_url + "/environments", (201,), ADMIN, {"key": "staging"})
+    return project_id, project_url, project["ingestionToken"]
+
+
+def rollout(project_id, token, version, commit, deployed_at):
+    intake_url = f"{API}/api/v1/ingest/projects/{project_id}/deployments"
+    payload = {
+        "repository": "releaselens/ci", "serviceKey": "checkout", "environmentKey": "staging",
+        "externalDeploymentId": version, "version": version, "commitSha": commit,
+        "deployedAt": deployed_at.isoformat(),
+    }
+    _, deployed = request(intake_url, (201,), token, payload)
+    _, retried = request(intake_url, (200,), token, payload)
+    assert retried["id"] == deployed["id"]
+    return deployed
+
+
+def investigation_url(project_url, deployment):
+    return f"{project_url}/deployments/{deployment['id']}/investigation"
+
+
+def verify_pilot():
+    project_id, project_url, token = enroll("ci-http-pilot")
+    port = os.environ.get("SMOKE_WORKLOAD_PORT", "18888")
+    workload_url = f"http://127.0.0.1:{port}"
+    tempo_url = f"http://127.0.0.1:{os.environ['TEMPO_PORT']}"
+    grafana_url = f"http://127.0.0.1:{os.environ['GRAFANA_PORT']}"
+    credentials = b64encode(f"admin:{os.environ.get('GRAFANA_ADMIN_PASSWORD', 'admin')}".encode()).decode()
+    _, settings = request(API + "/api/v1/console/settings", (200,), ADMIN)
+    assert settings["grafanaUrl"].endswith(":" + os.environ["GRAFANA_PORT"])
+    cases = [
+        ("baseline", "healthy", "INCONCLUSIVE", None),
+        ("healthy", "healthy", "NO_REGRESSION_DETECTED", None),
+        ("5xx", "errors", "REGRESSION_DETECTED", "serverErrorRate"),
+        ("latency", "latency", "REGRESSION_DETECTED", "p95Latency"),
+        ("missing", "missing", "INCONCLUSIVE", None),
+    ]
+    deployments = []
+    for number, (scenario, mode, _, _) in enumerate(cases, 1):
+        version = f"pilot-{number}"
+        environment = {
+            **os.environ, "RELEASELENS_PROJECT_ID": project_id, "SERVICE_KEY": "checkout",
+            "ENVIRONMENT_KEY": "staging", "RELEASE_VERSION": version, "PILOT_PORT": port,
+            "PILOT_MODE": mode, "OTEL_EXPORTER_OTLP_ENDPOINT": f"http://127.0.0.1:{os.environ['OTLP_HTTP_PORT']}",
+        }
+        with subprocess.Popen([sys.executable, str(ROOT / "pilot/workload.py")], env=environment) as workload:
+            try:
+                wait_for(version + " workload readiness", lambda: workload.poll() is None
+                         and request(workload_url + "/health", (200,))[1]["version"] == version, timeout=15)
+                deployments.append(rollout(project_id, token, version, f"{number:040x}", datetime.now(timezone.utc)))
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    traffic = pool.submit(drive, workload_url, 66)
+                    if mode == "healthy" and number == 1:
+                        preflight = [
+                            sys.executable, str(ROOT / "pilot/preflight.py"),
+                            "--prometheus", PROMETHEUS, "--tempo", tempo_url,
+                        ]
+                        def preflight_passes():
+                            result = subprocess.run(preflight, env=environment, capture_output=True, text=True, timeout=25)
+                            if result.returncode == 0:
+                                print(result.stdout, end="", flush=True)
+                            return result.returncode == 0
+
+                        wait_for("workload telemetry preflight", preflight_passes, timeout=60)
+                        wrong = subprocess.run(preflight + ["--version", "wrong-version"], env=environment,
+                                               capture_output=True, text=True, timeout=25)
+                        assert wrong.returncode == 1 and "expected 'wrong-version', observed 'pilot-1'" in wrong.stdout, wrong
+                    totals = traffic.result()
+                    assert totals[200] > 100 and (totals[503] > 100 if mode == "errors" else totals[503] == 0), totals
+                print(f"HTTP pilot {scenario}: {dict(totals)}", flush=True)
+            finally:
+                workload.terminate()
+
+    manifest = []
+    for index, (scenario, _, expected, signal) in enumerate(cases):
+        release = deployments[index]
+        report_url = investigation_url(project_url, release)
+        report = wait_for(scenario + " investigation", lambda: ready_report(report_url), timeout=120)
+        assert report["release"]["id"] == release["id"] and report["release"]["commitSha"] == release["commitSha"], report
+        assert report["release"]["version"] == release["version"], report
+        assert report["regression"]["status"] == expected, report
+        if index == 0:
+            assert report["baseline"] is None and report["changes"]["status"] == "NO_BASELINE", report
+        else:
+            previous = deployments[index - 1]
+            assert report["baselineDeploymentId"] == previous["id"], report
+            assert report["baseline"]["version"] == previous["version"] and report["baseline"]["commitSha"] == previous["commitSha"], report
+            comparison = report["changes"]
+            assert comparison["status"] == "COLLECTED" and comparison["relation"] == "ahead", report
+            assert comparison["compareUrl"].endswith(f"{previous['commitSha']}...{release['commitSha']}"), report
+            assert comparison["files"][0]["path"] == "pilot/workload.py", report
+            before, after = report["telemetry"]["before"], report["telemetry"]["after"]
+            assert before["requestCount"] > 100 and before["p95LatencySeconds"] > 0, report
+            if scenario == "missing":
+                assert report["status"] == "PARTIAL" and after["requestCount"] is None, report
+            else:
+                assert report["status"] == "COMPLETE" and after["requestCount"] > 100, report
+                assert after["p95LatencySeconds"] > 0, report
+        if signal:
+            assert report["regression"]["signals"][signal]["status"] == "REGRESSION_DETECTED", report
+            assert abs(after["serverErrorRate"] - (0.25 if scenario == "5xx" else 0)) < 0.03, report
+            if scenario == "latency":
+                assert after["p95LatencySeconds"] >= 0.5, report
+            candidates = report["rootCauseAnalysis"]["candidates"]
+            rank = next(i for i, candidate in enumerate(candidates, 1) if candidate["operation"] == "inventory.reserve")
+            trace_id = candidates[rank - 1]["releaseTraceIds"][0]
+            _, trace = request(f"{grafana_url}/api/datasources/proxy/uid/releaselens-tempo/api/traces/{trace_id}",
+                               (200,), extra_headers={"Authorization": "Basic " + credentials})
+            assert trace.get("batches") or trace.get("resourceSpans"), trace
+            request(f"{report_url}/evaluation/{rank}", (200,), ADMIN, {
+                "verdict": "CONFIRMED", "note": "Controlled inventory mode",
+            }, "PUT")
+            assert any(review["candidateRank"] == rank and review["verdict"] == "CONFIRMED"
+                       for review in request(report_url + "/evaluation", (200,), ADMIN)[1])
+        manifest.append({"scenario": scenario, "expected": expected,
+                         "operation": "inventory.reserve" if signal else None, "report": report})
+
+    assert len(request(project_url + "/deployments", (200,), ADMIN)[1]) == len(cases)
+    assert len(request(project_url + "/investigations", (200,), ADMIN)[1]) == len(cases)
+    result = evaluate(manifest, 60)
+    print("SYNTHETIC STAGING PILOT\n" + json.dumps(result, indent=2), flush=True)
+    if output := os.environ.get("SMOKE_PILOT_MANIFEST"):
+        Path(output).write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def verify_failure_paths():
+    project_id, project_url, token = enroll("ci-failure-paths")
+    now = datetime.now(timezone.utc)
+    stop = lambda service: subprocess.run(COMPOSE + ["stop", service], check=True, timeout=45)
+    start = lambda service: subprocess.run(COMPOSE + ["start", service], check=True, timeout=45)
+    stop("investigation-worker")
+    stop("prometheus")
+    try:
+        rollout(project_id, token, "history-base", "1" * 40, now - timedelta(minutes=30))
+        newer = rollout(project_id, token, "history-newer", "3" * 40, now - timedelta(minutes=20))
+        url = investigation_url(project_url, newer)
+
+        def telemetry_retry():
+            code, current = request(url, (200, 202), ADMIN)
+            return code == 202 and any(job["kind"] == "telemetry" and job["status"] == "RETRY_SCHEDULED"
+                                       and job["attempts"] >= 1 and "prometheus" in job["reason"]
+                                       for job in current["evidence"])
+
+        wait_for("delayed Prometheus retry and diagnostics", telemetry_retry)
+        late = rollout(project_id, token, "history-late", "2" * 40, now - timedelta(minutes=21, seconds=30))
+        _, history = request(f"{project_url}/deployments/{newer['id']}", (200,), ADMIN)
+        assert history["previousDeploymentId"] == late["id"], history
+        overlap = rollout(project_id, token, "history-overlap", "4" * 40, now - timedelta(minutes=19, seconds=45))
+        overlap_url = investigation_url(project_url, overlap)
+
+        def exhausted():
+            code, current = request(overlap_url, (200, 202), ADMIN)
+            return code == 202 and any(job["kind"] == "telemetry" and job["status"] == "UNAVAILABLE"
+                                       and job["attempts"] == 3 for job in current["evidence"])
+
+        wait_for("Prometheus retry exhaustion", exhausted, timeout=110)
+    finally:
+        start("prometheus")
+        start("investigation-worker")
+
+    report = wait_for("out-of-order report", lambda: ready_report(url))
+    assert report["regression"]["status"] == "INCONCLUSIVE" and report["status"] == "PARTIAL", report
+    assert report["baseline"]["version"] == "history-base" and "earlier deployment" in report["comparisonAmbiguity"], report
+    overlap_report = wait_for("overlap report", lambda: ready_report(overlap_url))
+    assert overlap_report["regression"]["status"] == "INCONCLUSIVE" and overlap_report["status"] == "PARTIAL", overlap_report
+    assert "inside the observation windows" in overlap_report["comparisonAmbiguity"], overlap_report
+    assert overlap_report["telemetry"]["status"] == "UNAVAILABLE", overlap_report
+
+    rollout(project_id, token, "history-after-completion", "5" * 40, now - timedelta(minutes=20, seconds=30))
+    assert request(url, (200,), ADMIN)[1] == report
+    print("Out-of-order and overlapping rollouts stayed inconclusive. Prometheus retries were visible and exhausted. Completed reports remained stable.", flush=True)
+
+
 def main():
     wait_for("API readiness", lambda: request(API + "/actuator/health/readiness", (200, 503))[0] == 200)
     with urlopen(API + "/", timeout=25) as console:
@@ -299,7 +489,10 @@ def main():
     assert len(limited_graph["nodes"]) == 1 and not limited_graph["edges"], limited_graph
     print("Kafka delivered one deployment through five evidence jobs. Tempo trace dependencies, regression, and the knowledge graph were persisted.", flush=True)
 
-    release_report_url = verify_regression(project_id, project_url, deployment)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        webhook = pool.submit(verify_regression, project_id, project_url, deployment)
+        verify_pilot()
+        release_report_url = webhook.result()
     verify_evaluation(project_url, release_report_url)
     request(release_report_url + "/evaluation/1", (200,), ADMIN, {"verdict": "CONFIRMED"}, "PUT")
     _, follow_up = request(intake, (201,), project["ingestionToken"], {
@@ -312,8 +505,10 @@ def main():
     assert advanced["historicalIncidents"][0]["operation"] == "reserve", advanced
     request(f"{API}/api/v1/projects/{uuid4()}" + advanced_path, (404,), ADMIN)
     print("Kafka receipts, project rule snapshots, and confirmed incident retrieval passed.", flush=True)
+    verify_failure_paths()
 
     key = f"releaselens:investigation:v1:{project_id}:{deployment_id}"
+    assert request(report_url, (200,), ADMIN)[1] == report
     ttl = subprocess.check_output(COMPOSE + ["exec", "-T", "redis", "redis-cli", "TTL", key], text=True, timeout=15)
     assert 0 < int(ttl) <= 300
     subprocess.run(COMPOSE + ["stop", "redis"], check=True, timeout=30)
