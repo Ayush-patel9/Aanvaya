@@ -34,14 +34,14 @@ test('deployment search sends literal text, project filters, pagination, and an 
     const url = new URL(target, 'https://aanvaya.test');
     assert.equal(url.pathname, '/api/v1/projects/p/deployments');
     assert.deepEqual(Object.fromEntries(url.searchParams), {
-      q: 'v1+test_%', serviceKey: 'checkout', environmentKey: 'production', limit: '26', offset: '25',
+      q: 'v1+test_%', serviceKey: 'checkout', environmentKey: 'production', limit: '25', offset: '25',
     });
     assert.equal(options.signal, signal);
-    return { ok: true, json: async () => [] };
+    return { ok: true, headers: new Headers({ 'X-Has-More': 'true' }), json: async () => [] };
   });
-  await client('test').searchDeployments('p', {
-    query: 'v1+test_%', service: 'checkout', environment: 'production', limit: 26, offset: 25,
-  }, signal);
+  assert.deepEqual(await client('test').searchDeployments('p', {
+    query: 'v1+test_%', service: 'checkout', environment: 'production', limit: 25, offset: 25,
+  }, signal), { items: [], more: true });
 });
 
 test('deployment results show the requested page and meaningful empty results', () => {

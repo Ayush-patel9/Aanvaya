@@ -2,7 +2,7 @@
 
 ## Run the synthetic pilot
 
-Use Docker Compose v2, Python 3.11+, and OpenSSL at the repository root.
+Use Docker Compose v2, Python 3.11+, Node.js 22+, and OpenSSL at the repository root.
 
 ```sh
 mkdir -p .local

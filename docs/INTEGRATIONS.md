@@ -71,3 +71,13 @@ Grafana runs at [localhost:3000](http://localhost:3000) with Tempo and Prometheu
 For a native API process, set `RELEASELENS_METRICS_TOKEN` before starting it. To send its traces to an existing OTLP receiver, set `RELEASELENS_OTLP_ENABLED=true` and `RELEASELENS_OTLP_TRACES_ENDPOINT` to the full HTTP traces URL, including `/v1/traces`. The native default sampling rate is 10 percent. The local Compose stack samples every request by default.
 
 See [Spring Boot tracing](https://docs.spring.io/spring-boot/4.1/reference/actuator/tracing.html) and [Collector configuration](https://opentelemetry.io/docs/collector/configuration/).
+
+## Brotli at the HTTP edge
+
+Add `compose.edge.yaml` after the stack overlays to put Envoy between clients and Spring Boot. It publishes the same `RELEASELENS_PORT` on loopback and keeps the API on the Compose network. If you use the pipeline or AI overlays, include those before the edge overlay.
+
+```sh
+docker compose -f compose.yaml -f compose.observability.yaml -f compose.edge.yaml up -d --build
+```
+
+Envoy negotiates Brotli when a client sends `Accept-Encoding: br` and the GET response has a compressible content type. Other clients can use the identity response. The proxy skips small fixed-length responses, WebP assets, and write responses such as newly issued credentials. Put the public HTTPS ingress in front of this loopback listener for GitHub deliveries. [Envoy HTTP compression](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/compressor_filter.html)

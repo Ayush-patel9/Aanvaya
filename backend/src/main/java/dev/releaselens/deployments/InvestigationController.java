@@ -4,6 +4,9 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import dev.releaselens.PageResponse;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.core.JacksonException;
@@ -42,8 +46,10 @@ class InvestigationController {
             int candidateCount, String dependencyStatus) {}
 
     @GetMapping("/api/v1/projects/{projectId}/investigations")
-    List<InvestigationSummary> recent(@PathVariable UUID projectId) {
-        return jdbc.sql("""
+    ResponseEntity<List<InvestigationSummary>> recent(@PathVariable UUID projectId,
+            @RequestParam(defaultValue = "100") @Min(1) @Max(100) int limit,
+            @RequestParam(defaultValue = "0") @Min(0) int offset) {
+        var summaries = jdbc.sql("""
                 SELECT d.id AS deployment_id,
                        COALESCE(i.report->>'status',
                            CASE WHEN o.deployment_id IS NULL THEN 'NOT_QUEUED' ELSE 'PENDING' END) AS status,
@@ -54,8 +60,10 @@ class InvestigationController {
                 LEFT JOIN deployment_outbox o ON o.deployment_id = d.id
                 LEFT JOIN investigations i ON i.deployment_id = d.id
                 WHERE d.project_id = :project
-                ORDER BY d.deployed_at DESC, d.id DESC LIMIT 100
-                """).param("project", projectId).query(InvestigationSummary.class).list();
+                ORDER BY d.deployed_at DESC, d.id DESC LIMIT :limit OFFSET :offset
+                """).param("project", projectId).param("limit", limit + 1).param("offset", offset)
+                .query(InvestigationSummary.class).list();
+        return PageResponse.of(summaries, limit);
     }
 
     @GetMapping("/api/v1/projects/{projectId}/deployments/{deploymentId}/investigation")

@@ -118,11 +118,12 @@ Use `Authorization: Bearer <token>` and send JSON for requests with a body. The 
 | `POST /api/v1/ingest/projects/{projectId}/github` | GitHub signature | Records a successful GitHub deployment status |
 | `GET /api/v1/projects/{projectId}/deployments` | Admin | Lists deployments by rollout time, latest first, with optional `serviceKey`, `environmentKey`, and `q` filters |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}` | Admin | Returns `deployment` and `previousDeploymentId` within the same target |
+| `GET /api/v1/projects/{projectId}/investigations` | Admin | Lists deployment investigation summaries in rollout order |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation` | Admin | Returns investigation evidence or its processing status |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation/advanced` | Admin | Returns the Kafka receipt, confirmed historical incidents, and any saved brief or issue |
 | `GET / PUT / DELETE /api/v1/projects/{projectId}/regression-rules` | Admin | Reads, replaces, or resets project regression thresholds |
 
-List endpoints accept `limit` from 1 to 100 and a nonnegative `offset`. Defaults are 50 and 0. Deployment search matches `q` anywhere in a service key, environment key, version, or commit SHA and is case-insensitive. Key fields accept lowercase letters, digits, and hyphens separating segments. A repository uses GitHub's `owner/name` format.
+Catalog, deployment, and investigation summary lists accept `limit` from 1 to 100 and a nonnegative `offset`. The defaults are 50 items and offset 0, with 100 items for investigation summaries. The array response includes `X-Has-More: true` when another page exists. Advance `offset` by `limit` to request that page. Deployment search matches `q` anywhere in a service key, environment key, version, or commit SHA and is case-insensitive. Key fields accept lowercase letters, digits, and hyphens separating segments. A repository uses GitHub's `owner/name` format.
 
 ## Report a deployment from CI
 
@@ -157,3 +158,5 @@ The intake endpoint accepts the JSON contract above. A GitHub-hosted runner woul
 Open [localhost:8080](http://localhost:8080) after starting the API, or use the configured `RELEASELENS_PORT`. Enter the same administrator token used for the project endpoints and select **Connect workspace**. The console serves its assets and calls the API on the same origin. It keeps the token in memory until disconnect or reload.
 
 The console shows deployments, investigations, and evaluation results for the connected project. Use `⌘ K` or `Ctrl K` to find a screen or release. The [pipeline guide](docs/PIPELINE.md) covers the data collected by each worker and how to configure advanced investigations.
+
+The console serves a compact WebP logo with an SVG fallback and lazy-loads the secondary logo. Enable the [Envoy edge overlay](docs/INTEGRATIONS.md#brotli-at-the-http-edge) to negotiate Brotli for eligible console assets and API reads.

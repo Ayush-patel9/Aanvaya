@@ -6,6 +6,7 @@ import static dev.releaselens.catalog.ProjectCatalog.REPOSITORY_PATTERN;
 import java.net.URI;
 import java.util.List;
 import java.util.UUID;
+import dev.releaselens.PageResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -52,13 +53,13 @@ class DeploymentController {
     }
 
     @GetMapping("/api/v1/projects/{projectId}/deployments")
-    List<DeploymentHistory.Deployment> list(@PathVariable UUID projectId,
+    ResponseEntity<List<DeploymentHistory.Deployment>> list(@PathVariable UUID projectId,
             @RequestParam(required = false) @Size(max = 63) @Pattern(regexp = KEY_PATTERN) String serviceKey,
             @RequestParam(required = false) @Size(max = 63) @Pattern(regexp = KEY_PATTERN) String environmentKey,
             @RequestParam(defaultValue = "") @Size(max = 150) String q,
             @RequestParam(defaultValue = "50") @Min(1) @Max(100) int limit,
             @RequestParam(defaultValue = "0") @Min(0) int offset) {
-        return history.list(projectId, serviceKey, environmentKey, q.strip(), limit, offset);
+        return PageResponse.of(history.list(projectId, serviceKey, environmentKey, q.strip(), limit + 1, offset), limit);
     }
 
     @GetMapping("/api/v1/projects/{projectId}/deployments/{deploymentId}")

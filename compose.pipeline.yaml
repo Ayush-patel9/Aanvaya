@@ -46,6 +46,7 @@ services:
 
   telemetry-worker:
     <<: *worker
+    restart: unless-stopped
     depends_on:
       api:
         condition: service_healthy

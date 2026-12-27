@@ -2,6 +2,9 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+smoke_python=${SMOKE_PYTHON:-python3}
+"$smoke_python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else "Use Python 3.11+ or set SMOKE_PYTHON.")'
+command -v node >/dev/null || { echo "Node.js is required to verify Brotli responses." >&2; exit 1; }
 umask 077
 scratch=$(mktemp -d)
 config="$scratch/stack.env"
@@ -45,7 +48,7 @@ set +a
 stack() {
     docker compose --project-name "$RELEASELENS_SMOKE_PROJECT" --env-file "$config" \
         -f compose.yaml -f compose.observability.yaml -f compose.kafka.yaml -f compose.pipeline.yaml \
-        -f compose.ai.yaml -f pilot/compose.smoke.yaml "$@"
+        -f compose.ai.yaml -f compose.edge.yaml -f pilot/compose.smoke.yaml "$@"
 }
 
 cleanup() {
@@ -63,4 +66,4 @@ trap cleanup EXIT
 
 stack config --quiet
 stack up -d --build
-python3 scripts/verify-pipeline.py
+"$smoke_python" scripts/verify-pipeline.py

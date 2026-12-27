@@ -65,7 +65,7 @@ jobs:
           docker compose --env-file .env.example -f compose.yaml -f compose.observability.yaml -f compose.kafka.yaml -f compose.pipeline.yaml config --quiet
           RELEASELENS_OLLAMA_MODEL=ci-config-only docker compose --env-file .env.example \
             -f compose.yaml -f compose.observability.yaml -f compose.kafka.yaml \
-            -f compose.pipeline.yaml -f compose.ai.yaml config --quiet
+            -f compose.pipeline.yaml -f compose.ai.yaml -f compose.edge.yaml config --quiet
       - name: Check whitespace
         run: git show --format= --check HEAD
 
@@ -106,5 +106,5 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
-      - name: Check Kafka recovery, pilot evidence, LangGraph, and Redis fallback
+      - name: Check edge compression, recovery paths, pilot evidence, and LangGraph
         run: bash scripts/pipeline-smoke.sh
