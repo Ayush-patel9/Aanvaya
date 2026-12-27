@@ -6,6 +6,7 @@ import static dev.releaselens.catalog.ProjectCatalog.REPOSITORY_PATTERN;
 import java.net.URI;
 import java.util.List;
 import java.util.UUID;
+import dev.releaselens.PageResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -49,9 +50,9 @@ class ProjectController {
     }
 
     @GetMapping
-    List<ProjectCatalog.Project> list(@RequestParam(defaultValue = "50") @Min(1) @Max(100) int limit,
+    ResponseEntity<List<ProjectCatalog.Project>> list(@RequestParam(defaultValue = "50") @Min(1) @Max(100) int limit,
             @RequestParam(defaultValue = "0") @Min(0) int offset) {
-        return catalog.list(limit, offset);
+        return PageResponse.of(catalog.list(limit + 1, offset), limit);
     }
 
     @GetMapping("/{projectId}")
@@ -71,10 +72,10 @@ class ProjectController {
     }
 
     @GetMapping("/{projectId}/services")
-    List<ProjectCatalog.TargetKey> listServices(@PathVariable UUID projectId,
+    ResponseEntity<List<ProjectCatalog.TargetKey>> listServices(@PathVariable UUID projectId,
             @RequestParam(defaultValue = "50") @Min(1) @Max(100) int limit,
             @RequestParam(defaultValue = "0") @Min(0) int offset) {
-        return catalog.listServices(projectId, limit, offset);
+        return PageResponse.of(catalog.listServices(projectId, limit + 1, offset), limit);
     }
 
     @PostMapping("/{projectId}/environments")
@@ -85,9 +86,9 @@ class ProjectController {
     }
 
     @GetMapping("/{projectId}/environments")
-    List<ProjectCatalog.TargetKey> listEnvironments(@PathVariable UUID projectId,
+    ResponseEntity<List<ProjectCatalog.TargetKey>> listEnvironments(@PathVariable UUID projectId,
             @RequestParam(defaultValue = "50") @Min(1) @Max(100) int limit,
             @RequestParam(defaultValue = "0") @Min(0) int offset) {
-        return catalog.listEnvironments(projectId, limit, offset);
+        return PageResponse.of(catalog.listEnvironments(projectId, limit + 1, offset), limit);
     }
 }

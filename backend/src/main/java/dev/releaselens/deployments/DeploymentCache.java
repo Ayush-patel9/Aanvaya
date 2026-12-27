@@ -38,7 +38,7 @@ class DeploymentCache {
 
     List<Deployment> recent(UUID project, long revision, Supplier<List<Deployment>> load) {
         // A new rollout makes older revisions unreachable, even if a stale reader writes afterwards.
-        String key = "aanvaya:deployments:v1:" + project + ":" + revision;
+        String key = "aanvaya:deployments:v2:" + project + ":" + revision;
         try {
             String value = redis.opsForValue().get(key);
             if (value != null) {

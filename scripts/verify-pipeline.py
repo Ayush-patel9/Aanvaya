@@ -29,7 +29,7 @@ COMPOSE = [
     "docker", "compose", "--project-name", os.environ["RELEASELENS_SMOKE_PROJECT"],
     "--env-file", os.environ["RELEASELENS_SMOKE_ENV"], "-f", "compose.yaml",
     "-f", "compose.observability.yaml", "-f", "compose.kafka.yaml", "-f", "compose.pipeline.yaml",
-    "-f", "compose.ai.yaml", "-f", "pilot/compose.smoke.yaml",
+    "-f", "compose.ai.yaml", "-f", "compose.edge.yaml", "-f", "pilot/compose.smoke.yaml",
 ]
 
 
@@ -68,6 +68,27 @@ def wait_for(description, check, timeout=90):
 def ready_report(url):
     status, report = request(url, (200, 202), ADMIN)
     return report if status == 200 else None
+
+
+def verify_brotli(url, token=None):
+    headers = {"Authorization": "Bearer " + token} if token else {}
+    with urlopen(Request(url, headers={**headers, "Accept-Encoding": "br"}), timeout=10) as compressed:
+        assert compressed.headers["Content-Encoding"] == "br", compressed.headers
+        assert "accept-encoding" in compressed.headers.get("Vary", "").lower()
+        encoded = compressed.read()
+    decoded = subprocess.check_output([
+        "node", "-e", "process.stdout.write(require('node:zlib').brotliDecompressSync(require('node:fs').readFileSync(0)))",
+    ], input=encoded, timeout=10)
+    with urlopen(Request(url, headers={**headers, "Accept-Encoding": "identity"}), timeout=10) as original:
+        assert original.headers["Content-Encoding"] is None and original.read() == decoded
+
+
+def verify_page(url, expected_id_key, ids):
+    for offset, deployment_id in enumerate(ids):
+        query = urlencode({"limit": 1, "offset": offset})
+        with urlopen(Request(f"{url}?{query}", headers={"Authorization": f"Bearer {ADMIN}"}), timeout=10) as response:
+            assert response.headers["X-Has-More"] == str(offset + 1 < len(ids)).lower()
+            assert [row[expected_id_key] for row in json.load(response)] == [deployment_id]
 
 
 def api_is_scraped():
@@ -193,6 +214,8 @@ def verify_regression(project_id, project_url, baseline):
     assert len(deployments) == 2, deployments
     release = deployments[0]
     assert release["provider"] == "github-webhook" and release["version"] == version, release
+    verify_page(project_url + "/deployments", "id", [release["id"], baseline["id"]])
+    verify_page(project_url + "/investigations", "deploymentId", [release["id"], baseline["id"]])
     report_url = f"{project_url}/deployments/{release['id']}/investigation"
 
     def kafka_receipt():
@@ -404,6 +427,7 @@ def verify_failure_paths():
     stop = lambda service: subprocess.run(COMPOSE + ["stop", service], check=True, timeout=45)
     start = lambda service: subprocess.run(COMPOSE + ["start", service], check=True, timeout=45)
     stop("investigation-worker")
+    stop("knowledge-worker")
     stop("prometheus")
     try:
         rollout(project_id, token, "history-base", "1" * 40, now - timedelta(minutes=30))
@@ -441,6 +465,12 @@ def verify_failure_paths():
     assert "inside the observation windows" in overlap_report["comparisonAmbiguity"], overlap_report
     assert overlap_report["telemetry"]["status"] == "UNAVAILABLE", overlap_report
 
+    start("knowledge-worker")
+    search = f"{API}/api/v1/knowledge/search?" + urlencode({"projectId": project_id, "q": "checkout", "limit": 20})
+    expected = {newer["id"], overlap["id"]}
+    wait_for("batched knowledge indexing for deployments with shared entities", lambda:
+             expected <= {row["deploymentId"] for row in request(search, (200,), ADMIN)[1]})
+
     rollout(project_id, token, "history-after-completion", "5" * 40, now - timedelta(minutes=20, seconds=30))
     assert request(url, (200,), ADMIN)[1] == report
     print("Out-of-order and overlapping rollouts stayed inconclusive. Prometheus retries were visible and exhausted. Completed reports remained stable.", flush=True)
@@ -450,6 +480,10 @@ def main():
     wait_for("API readiness", lambda: request(API + "/actuator/health/readiness", (200, 503))[0] == 200)
     with urlopen(API + "/", timeout=25) as console:
         assert console.url.endswith("/console/index.html") and b"<title>Aanvaya</title>" in console.read()
+    verify_brotli(API + "/console/console.css")
+    with urlopen(Request(API + "/console/mark.webp", headers={"Accept-Encoding": "br"}), timeout=10) as mark:
+        assert mark.headers["Content-Encoding"] is None
+        assert mark.read(12)[8:12] == b"WEBP"
     request(f"{API}/api/v1/projects", (401,))
     _, project = request(f"{API}/api/v1/projects", (201,), ADMIN, {
         "slug": "ci-pipeline", "name": "CI pipeline", "repository": "releaselens/ci",
@@ -482,7 +516,7 @@ def main():
     assert request(history_url, (200,), ADMIN)[1] == [deployment]
     assert request(history_url + "?q=PRODUCTION&serviceKey=checkout", (200,), ADMIN)[1] == [deployment]
     assert request(history_url + "?q=%25", (200,), ADMIN)[1] == []
-    list_key = f"aanvaya:deployments:v1:{project_id}:1"
+    list_key = f"aanvaya:deployments:v2:{project_id}:1"
     ttl = subprocess.check_output(COMPOSE + ["exec", "-T", "redis", "redis-cli", "TTL", list_key], text=True, timeout=15)
     assert 0 < int(ttl) <= 60
     deployment_id = deployment["id"]
@@ -490,6 +524,7 @@ def main():
     request(f"{API}/api/v1/projects/{uuid4()}/deployments/{deployment_id}/investigation", (404,), ADMIN)
 
     report = wait_for("Kafka processing and investigation assembly", lambda: ready_report(report_url), timeout=150)
+    verify_brotli(report_url, ADMIN)
     assert report["deploymentId"] == deployment_id
     assert report["status"] == "PARTIAL"
     assert report["telemetry"]["status"] == report["changes"]["status"] == "NO_BASELINE"

@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.UUID;
 import dev.releaselens.catalog.ProjectCatalog;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -20,6 +21,8 @@ import org.springframework.web.server.ResponseStatusException;
 class DeploymentHistory {
     private static final String GITHUB_ACTIONS = "github-actions";
     private static final String GITHUB_WEBHOOK = "github-webhook";
+    private static final int CACHED_DEPLOYMENTS = 101;
+    private static final DataClassRowMapper<Deployment> DEPLOYMENT_ROW = new DataClassRowMapper<>(Deployment.class);
 
     private final JdbcClient jdbc;
     private final ProjectCatalog catalog;
@@ -117,7 +120,8 @@ class DeploymentHistory {
             long revision = jdbc.sql("SELECT deployment_revision FROM projects WHERE id = :id")
                     .param("id", projectId).query(Long.class).optional()
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project not found"));
-            var recent = cache.recent(projectId, revision, () -> select(projectId, null, null, "", 100, 0));
+            var recent = cache.recent(projectId, revision,
+                    () -> select(projectId, null, null, "", CACHED_DEPLOYMENTS, 0));
             return recent.subList(0, Math.min(limit, recent.size()));
         }
         catalog.requireProject(projectId);
@@ -148,26 +152,21 @@ class DeploymentHistory {
     }
 
     DeploymentDetail get(UUID projectId, UUID deploymentId) {
-        Deployment deployment = jdbc.sql("SELECT * FROM deployments WHERE project_id = :projectId AND id = :id")
-                .param("projectId", projectId)
-                .param("id", deploymentId)
-                .query(Deployment.class)
-                .optional()
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Deployment not found"));
-        UUID previousId = jdbc.sql("""
-                SELECT id FROM deployments
-                WHERE project_id = :projectId AND service_key = :serviceKey
-                  AND environment_key = :environmentKey AND deployed_at < :deployedAt
-                ORDER BY deployed_at DESC, id DESC LIMIT 1
+        return jdbc.sql("""
+                SELECT d.*, (
+                    SELECT earlier.id FROM deployments earlier
+                    WHERE earlier.project_id = d.project_id AND earlier.service_key = d.service_key
+                      AND earlier.environment_key = d.environment_key AND earlier.deployed_at < d.deployed_at
+                    ORDER BY earlier.deployed_at DESC, earlier.id DESC LIMIT 1
+                ) AS previous_deployment_id
+                FROM deployments d WHERE d.project_id = :projectId AND d.id = :id
                 """)
                 .param("projectId", projectId)
-                .param("serviceKey", deployment.serviceKey())
-                .param("environmentKey", deployment.environmentKey())
-                .param("deployedAt", deployment.deployedAt())
-                .query(UUID.class)
+                .param("id", deploymentId)
+                .query((rs, row) -> new DeploymentDetail(DEPLOYMENT_ROW.mapRow(rs, row),
+                        rs.getObject("previous_deployment_id", UUID.class)))
                 .optional()
-                .orElse(null);
-        return new DeploymentDetail(deployment, previousId);
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Deployment not found"));
     }
 
     private OffsetDateTime parseDeploymentTime(String value) {

@@ -1,0 +1,13 @@
+services:
+  api:
+    ports: !reset []
+  edge:
+    image: envoyproxy/envoy:v1.40.1
+    command: ["-c", "/etc/envoy/envoy.yaml"]
+    ports:
+      - "127.0.0.1:${RELEASELENS_PORT:-8080}:8080"
+    volumes:
+      - ./deploy/envoy.yaml:/etc/envoy/envoy.yaml:ro
+    depends_on:
+      api:
+        condition: service_started

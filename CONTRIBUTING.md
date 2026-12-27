@@ -10,13 +10,13 @@ Build both Java 21 modules from the repository root.
 mvn -B -ntp verify
 ```
 
-Run the pipeline smoke check with Docker Compose, Python 3, and OpenSSL available.
+Run the pipeline smoke check with Docker Compose, Python 3.11 or newer, Node.js 22 or newer, and OpenSSL available. Set `SMOKE_PYTHON` if `python3` points to an older interpreter.
 
 ```sh
 bash scripts/pipeline-smoke.sh
 ```
 
-The script creates a temporary Compose project. It verifies authenticated and signed deployment intake, replay, outbox recovery after a Kafka outage, Prometheus and Tempo evidence, persisted investigations, and Redis fallback. It uses local GitHub and Ollama fixtures to test commit evidence and the optional LangGraph brief, including citation rejection and model outage behavior. It removes its containers and volumes at exit. If a default check port is occupied, set the corresponding `SMOKE_API_PORT`, `SMOKE_POSTGRES_PORT`, `SMOKE_KAFKA_PORT`, `SMOKE_PROMETHEUS_PORT`, or `SMOKE_OTLP_PORT` before running it.
+The script creates a temporary Compose project. It verifies Brotli content negotiation, pagination, authenticated and signed deployment intake, outbox recovery after a Kafka outage, Prometheus and Tempo evidence, batched knowledge indexing, and Redis fallback. It uses local GitHub and Ollama fixtures to test commit evidence and the optional LangGraph brief, including citation rejection and model outage behavior. It removes its containers and volumes at exit. If a default check port is occupied, set the corresponding `SMOKE_API_PORT`, `SMOKE_POSTGRES_PORT`, `SMOKE_KAFKA_PORT`, `SMOKE_PROMETHEUS_PORT`, or `SMOKE_OTLP_PORT` before running it.
 
 Run the console tests with Node.js 22 or newer.
 

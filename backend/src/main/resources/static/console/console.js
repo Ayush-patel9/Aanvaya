@@ -40,11 +40,18 @@ function toast(message) {
   toastTimer = setTimeout(() => { document.querySelector('#toast').textContent = ''; }, 3500);
 }
 
+function brand(lazy = false) {
+  return `<a class="brand" href="${route('overview')}"><picture>
+    <source srcset="./mark.webp" type="image/webp">
+    <img src="./mark.svg" alt="" width="38" height="38" loading="${lazy ? 'lazy' : 'eager'}" decoding="async">
+  </picture>Aanvaya</a>`;
+}
+
 function welcome() {
   return `<main id="main" class="welcome" tabindex="-1">
     <div class="welcome-shell">
       <section class="welcome-form">
-        <a class="brand" href="${route('overview')}"><img src="./mark.svg" alt="">Aanvaya</a>
+        ${brand()}
         <div class="welcome-copy">
           <h1>Connect your workspace</h1>
           <p>Use your administrator token to view deployments, review regressions, and investigate what changed.</p>
@@ -89,7 +96,7 @@ function render() {
       <a class="btn" href="https://github.com/Ayush-patel9/Aanvaya/blob/main/README.md#api">Project setup ${icon('external', 14)}</a>`;
 
   app.innerHTML = `<div class="shell"><aside class="sidebar ${state.menu ? 'open' : ''}" id="sidebar" aria-label="Sidebar">
-      <a class="brand" href="${route('overview')}"><img src="./mark.svg" alt="">Aanvaya</a>
+      ${brand(true)}
       <button class="workspace" type="button" data-action="workspace" aria-label="Switch project, ${escape(label)}">
         <span class="avatar">${escape(label.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase())}</span>
         <span><strong>${escape(label)}</strong><small>${escape(project?.repository ?? 'Workspace')}</small></span>${icon('down', 13)}
@@ -217,9 +224,9 @@ function workspaceDialog() {
 
 const historySearch = debouncedSearch(async ({ api, project, query, service, environment, offset }, signal) => {
   try {
-    const result = await api.searchDeployments(project, { query, service, environment, limit: pageSize + 1, offset }, signal);
+    const { items, more } = await api.searchDeployments(project, { query, service, environment, limit: pageSize, offset }, signal);
     if (signal.aborted) return;
-    state.history = { items: result.slice(0, pageSize), more: result.length > pageSize, offset, loading: false, error: '' };
+    state.history = { items, more, offset, loading: false, error: '' };
   } catch (error) {
     if (signal.aborted) return;
     state.history = { ...emptyHistory(), offset, error: error.message };
@@ -253,8 +260,8 @@ function searchResults(query, releases) {
 
 const quickSearch = debouncedSearch(async ({ api, project, query, results }, signal) => {
   try {
-    const releases = await api.searchDeployments(project, { query, limit: 8, offset: 0 }, signal);
-    if (!signal.aborted) results.innerHTML = searchResults(query, releases);
+    const page = await api.searchDeployments(project, { query, limit: 8, offset: 0 }, signal);
+    if (!signal.aborted) results.innerHTML = searchResults(query, page.items);
   } catch (error) {
     if (!signal.aborted) results.innerHTML = `<p class="notice" role="alert">${escape(error.message)}</p>`;
   } finally {

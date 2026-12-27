@@ -14,7 +14,8 @@ export function client(token) {
       error.status = res.status;
       throw error;
     }
-    return res.json();
+    const items = await res.json();
+    return options.page ? { items, more: res.headers.get('X-Has-More') === 'true' } : items;
   }
   const investigation = (project, id) => `/projects/${project}/deployments/${id}/investigation`;
   return {
@@ -36,7 +37,7 @@ export function client(token) {
       if (query) params.set('q', query);
       if (service) params.set('serviceKey', service);
       if (environment) params.set('environmentKey', environment);
-      return request(`/projects/${project}/deployments?${params}`, { signal });
+      return request(`/projects/${project}/deployments?${params}`, { signal, page: true });
     },
     deployment: (project, id, signal) => request(`/projects/${project}/deployments/${encodeURIComponent(id)}`, { signal }),
     report: (project, id, signal) => request(`/projects/${project}/deployments/${id}/investigation`, { signal }),
