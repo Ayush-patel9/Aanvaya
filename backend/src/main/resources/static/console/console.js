@@ -176,46 +176,14 @@ async function loadDetail(force = false) {
         candidateCount: report.rootCauseAnalysis?.candidates?.length ?? 0,
         dependencyStatus: report.dependencyGraph?.status,
       });
-      async function restoreSession() {
-  const api = client();
-  try {
-    const status = await api.bootstrapStatus();
-    state.needsBootstrap = !status.initialized;
-  } catch {}
-  try {
-    const profile = await api.me();
-    state.authUser = profile;
-    const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
-    state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
-    return;
-  } catch {}
-  render();
-}
-restoreSession();
+      render();
       const advanced = await state.api.advanced(projectId, key, pending.signal).catch(() => null);
       if (!pending.signal.aborted) state.advanced = advanced;
     }
   } catch (error) {
     if (!pending.signal.aborted) state.detailError = error.message;
   }
-  if (!pending.signal.aborted) async function restoreSession() {
-  const api = client();
-  try {
-    const status = await api.bootstrapStatus();
-    state.needsBootstrap = !status.initialized;
-  } catch {}
-  try {
-    const profile = await api.me();
-    state.authUser = profile;
-    const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
-    state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
-    return;
-  } catch {}
-  render();
-}
-restoreSession();
+  if (!pending.signal.aborted) render();
 }
 
 function disconnect() {
@@ -229,23 +197,7 @@ function disconnect() {
     report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '',
     filter: '', service: '', environment: '', node: null, menu: false });
   location.hash = route('overview');
-  async function restoreSession() {
-  const api = client();
-  try {
-    const status = await api.bootstrapStatus();
-    state.needsBootstrap = !status.initialized;
-  } catch {}
-  try {
-    const profile = await api.me();
-    state.authUser = profile;
-    const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
-    state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
-    return;
-  } catch {}
   render();
-}
-restoreSession();
   app.querySelector('#api-token')?.focus();
 }
 
@@ -268,23 +220,7 @@ async function loadWorkspace(project, api = state.api, projects = state.projects
     report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '' });
   if (dialog.open) dialog.close();
   loadDetail();
-  async function restoreSession() {
-  const api = client();
-  try {
-    const status = await api.bootstrapStatus();
-    state.needsBootstrap = !status.initialized;
-  } catch {}
-  try {
-    const profile = await api.me();
-    state.authUser = profile;
-    const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
-    state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
-    return;
-  } catch {}
   render();
-}
-restoreSession();
   if (locationRoute().view === 'deployments') requestHistory(state.history.offset, true);
 }
 
@@ -379,23 +315,7 @@ async function updateInvestigation(button, action) {
     const result = await api[action](project.id, deployment);
     if (api === state.api && project === state.project && deployment === detailKey && state.advanced) {
       state.advanced[action === 'generateBrief' ? 'brief' : 'issue'] = result;
-      async function restoreSession() {
-  const api = client();
-  try {
-    const status = await api.bootstrapStatus();
-    state.needsBootstrap = !status.initialized;
-  } catch {}
-  try {
-    const profile = await api.me();
-    state.authUser = profile;
-    const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
-    state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
-    return;
-  } catch {}
-  render();
-}
-restoreSession();
+      render();
     }
   } catch (error) {
     toast(error.message);
@@ -426,42 +346,10 @@ const actions = {
   },
   menu: () => {
     state.menu = !state.menu;
-    async function restoreSession() {
-  const api = client();
-  try {
-    const status = await api.bootstrapStatus();
-    state.needsBootstrap = !status.initialized;
-  } catch {}
-  try {
-    const profile = await api.me();
-    state.authUser = profile;
-    const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
-    state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
-    return;
-  } catch {}
-  render();
-}
-restoreSession();
+    render();
     app.querySelector(state.menu ? '.nav-link[aria-current]' : '.mobile-menu')?.focus();
   },
-  'reload-detail': () => { loadDetail(true); async function restoreSession() {
-  const api = client();
-  try {
-    const status = await api.bootstrapStatus();
-    state.needsBootstrap = !status.initialized;
-  } catch {}
-  try {
-    const profile = await api.me();
-    state.authUser = profile;
-    const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
-    state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
-    return;
-  } catch {}
-  render();
-}
-restoreSession(); },
+  'reload-detail': () => { loadDetail(true); render(); },
   'history-retry': () => requestHistory(state.history.offset, true),
   'history-previous': () => requestHistory(Math.max(0, state.history.offset - pageSize), true),
   'history-next': () => requestHistory(state.history.offset + pageSize, true),
@@ -490,23 +378,7 @@ document.addEventListener('click', async event => {
   const link = event.target.closest('a');
   if (link?.hash?.startsWith('#/')) {
     if (dialog.open) dialog.close();
-    if (link.hash === location.hash && state.menu) { state.menu = false; async function restoreSession() {
-  const api = client();
-  try {
-    const status = await api.bootstrapStatus();
-    state.needsBootstrap = !status.initialized;
-  } catch {}
-  try {
-    const profile = await api.me();
-    state.authUser = profile;
-    const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
-    state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
-    return;
-  } catch {}
-  render();
-}
-restoreSession(); }
+    if (link.hash === location.hash && state.menu) { state.menu = false; render(); }
   }
   const projectButton = event.target.closest('[data-project]');
   if (projectButton) {
@@ -516,23 +388,7 @@ restoreSession(); }
     try {
       await loadWorkspace(project);
       location.hash = route('overview');
-      async function restoreSession() {
-  const api = client();
-  try {
-    const status = await api.bootstrapStatus();
-    state.needsBootstrap = !status.initialized;
-  } catch {}
-  try {
-    const profile = await api.me();
-    state.authUser = profile;
-    const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
-    state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
-    return;
-  } catch {}
-  render();
-}
-restoreSession();
+      render();
     } catch (error) { toast(error.message); }
     finally { projectButton.disabled = false; }
   }
@@ -540,23 +396,7 @@ restoreSession();
   if (queue) {
     state.queue = queue.dataset.queue;
     if (locationRoute().id) location.hash = route('investigations');
-    else { loadDetail(); async function restoreSession() {
-  const api = client();
-  try {
-    const status = await api.bootstrapStatus();
-    state.needsBootstrap = !status.initialized;
-  } catch {}
-  try {
-    const profile = await api.me();
-    state.authUser = profile;
-    const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
-    state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
-    return;
-  } catch {}
-  render();
-}
-restoreSession(); }
+    else { loadDetail(); render(); }
   }
   const node = event.target.closest('[data-node]');
   if (node) {
@@ -595,23 +435,7 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('change', event => {
   const { id, value } = event.target;
-  if (id === 'period') { state.days = Number(value); async function restoreSession() {
-  const api = client();
-  try {
-    const status = await api.bootstrapStatus();
-    state.needsBootstrap = !status.initialized;
-  } catch {}
-  try {
-    const profile = await api.me();
-    state.authUser = profile;
-    const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
-    state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
-    return;
-  } catch {}
-  render();
-}
-restoreSession(); document.querySelector('#period')?.focus(); }
+  if (id === 'period') { state.days = Number(value); render(); document.querySelector('#period')?.focus(); }
   if (id === 'service-filter' || id === 'env-filter') {
     state[id === 'service-filter' ? 'service' : 'environment'] = value;
     requestHistory(0, true);
@@ -661,23 +485,7 @@ document.addEventListener('submit', async event => {
         }
         toast('Review saved');
       }
-      async function restoreSession() {
-  const api = client();
-  try {
-    const status = await api.bootstrapStatus();
-    state.needsBootstrap = !status.initialized;
-  } catch {}
-  try {
-    const profile = await api.me();
-    state.authUser = profile;
-    const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
-    state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
-    return;
-  } catch {}
-  render();
-}
-restoreSession();
+      render();
     }
   } catch (error) {
     const message = form.querySelector('#connection-error');
@@ -704,23 +512,7 @@ window.addEventListener('hashchange', () => {
   state.menu = false;
   historySearch.cancel();
   loadDetail();
-  async function restoreSession() {
-  const api = client();
-  try {
-    const status = await api.bootstrapStatus();
-    state.needsBootstrap = !status.initialized;
-  } catch {}
-  try {
-    const profile = await api.me();
-    state.authUser = profile;
-    const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
-    state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
-    return;
-  } catch {}
   render();
-}
-restoreSession();
   if (locationRoute().view === 'deployments') requestHistory(state.history.offset, true);
   window.scrollTo(0, 0);
 });
