@@ -10,7 +10,7 @@ export function client(token) {
     if (!res.ok) {
       const error = new Error(res.status === 401 || res.status === 403
         ? 'This workspace requires a valid administrator token.'
-        : `ReleaseLens could not complete this request (HTTP ${res.status}).`);
+        : `Aanvaya could not complete this request (HTTP ${res.status}).`);
       error.status = res.status;
       throw error;
     }
@@ -22,12 +22,21 @@ export function client(token) {
     settings: () => request('/console/settings'),
     workspace: async (project, signal) => {
       const path = `/projects/${project}`;
-      const [deployments, summaries, evaluation] = await Promise.all([
+      const [deployments, summaries, evaluation, services, environments] = await Promise.all([
         request(path + '/deployments?limit=100', { signal }),
         request(path + '/investigations', { signal }),
         request(path + '/evaluation', { signal }),
+        request(path + '/services?limit=100', { signal }),
+        request(path + '/environments?limit=100', { signal }),
       ]);
-      return { deployments, summaries, evaluation };
+      return { deployments, summaries, evaluation, services, environments };
+    },
+    searchDeployments: (project, { query, service, environment, limit, offset }, signal) => {
+      const params = new URLSearchParams({ limit, offset });
+      if (query) params.set('q', query);
+      if (service) params.set('serviceKey', service);
+      if (environment) params.set('environmentKey', environment);
+      return request(`/projects/${project}/deployments?${params}`, { signal });
     },
     deployment: (project, id, signal) => request(`/projects/${project}/deployments/${encodeURIComponent(id)}`, { signal }),
     report: (project, id, signal) => request(`/projects/${project}/deployments/${id}/investigation`, { signal }),

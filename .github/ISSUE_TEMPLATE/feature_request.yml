@@ -1,5 +1,5 @@
 name: Feature request
-description: Propose an improvement to ReleaseLens
+description: Propose an improvement to Aanvaya
 labels: [enhancement]
 body:
   - type: textarea

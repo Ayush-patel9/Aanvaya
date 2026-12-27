@@ -1,4 +1,4 @@
-# ReleaseLens implementation plan
+# Aanvaya implementation plan
 
 The first milestone ends with a successful deployment report committed to PostgreSQL and available through the release-history API. An empty installation has an empty catalog and no generated release records.
 
@@ -50,7 +50,7 @@ Verification used PostgreSQL 16.15 in a separate local database. Twelve concurre
 - [x] Accept authenticated GitHub deployment webhooks and deduplicate successful status deliveries.
 - [x] Add dedicated Prometheus scrape authentication and OpenTelemetry trace export.
 - [x] Supply a local Collector and Prometheus Compose configuration.
-- [ ] Connect a live repository webhook or deployment workflow to a reachable ReleaseLens HTTPS endpoint. [Issue #1](https://github.com/Ayush-patel9/Aanvaya/issues/1)
+- [ ] Connect a live repository webhook or deployment workflow to a reachable Aanvaya HTTPS endpoint. [Issue #1](https://github.com/Ayush-patel9/Aanvaya/issues/1)
 - [ ] Confirm the telemetry tags of the first monitored application match its release records.
 
 A disposable Compose stack verified signed webhook intake, replay deduplication, secret rotation, and metrics access. Prometheus scraped the API and read an application metric sent through the Collector. The Collector also received API traces.
@@ -90,7 +90,7 @@ A disposable Compose stack processed two releases through Kafka. The first produ
 
 ## 9. Release console and advanced investigations
 
-- [x] Serve a same-origin console with a sample workspace, deployment history, investigation evidence, dependency graphs, and evaluation metrics.
+- [x] Serve a same-origin console with live project data, searchable deployment history, investigation evidence, dependency graphs, and evaluation metrics.
 - [x] Compare 5xx rates using a two-proportion test and evaluate p95 latency against project rules.
 - [x] Record Kafka receipts and link earlier confirmed incidents for the same deployment target.
 - [x] Support optional Ollama briefs, XGBoost ranking, and operator-confirmed GitHub issue creation.

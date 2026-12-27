@@ -1,4 +1,4 @@
-"""Evaluate a JSON manifest of expectations and saved ReleaseLens API reports."""
+"""Evaluate a JSON manifest of expectations and saved Aanvaya API reports."""
 
 import argparse
 import json

@@ -29,9 +29,10 @@ RELEASELENS_METRICS_TOKEN=$(openssl rand -hex 32)
 RELEASELENS_GITHUB_WEBHOOK_KEY=$(openssl rand -hex 32)
 RELEASELENS_GITHUB_READ_TOKEN=
 RELEASELENS_GITHUB_ISSUES_TOKEN=
-RELEASELENS_OLLAMA_URL=
-RELEASELENS_OLLAMA_MODEL=
+RELEASELENS_OLLAMA_URL=http://ollama-fixture:11434
+RELEASELENS_OLLAMA_MODEL=smoke-model
 RELEASELENS_RCA_MODEL=
+RELEASELENS_DEPLOYMENT_CACHE_ENABLED=true
 RELEASELENS_PIPELINE_POLL_DELAY=1s
 RELEASELENS_OBSERVATION_WINDOW_SECONDS=60
 RELEASELENS_API_JAVA_OPTIONS='-XX:ActiveProcessorCount=2 -Xms64m -Xmx384m'
@@ -43,7 +44,8 @@ set +a
 
 stack() {
     docker compose --project-name "$RELEASELENS_SMOKE_PROJECT" --env-file "$config" \
-        -f compose.yaml -f compose.observability.yaml -f compose.kafka.yaml -f compose.pipeline.yaml -f pilot/compose.smoke.yaml "$@"
+        -f compose.yaml -f compose.observability.yaml -f compose.kafka.yaml -f compose.pipeline.yaml \
+        -f compose.ai.yaml -f pilot/compose.smoke.yaml "$@"
 }
 
 cleanup() {

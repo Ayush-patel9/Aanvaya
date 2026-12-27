@@ -10,6 +10,11 @@ function canvasContext(canvas, width, height) {
   return ctx;
 }
 
+const theme = canvas => {
+  const style = getComputedStyle(canvas);
+  return name => style.getPropertyValue(name).trim();
+};
+
 export function activityChart(canvas, state) {
   const wrapper = canvas.parentElement;
   const tooltip = wrapper.querySelector('.chart-tooltip');
@@ -18,6 +23,7 @@ export function activityChart(canvas, state) {
   const width = wrapper.clientWidth;
   const height = wrapper.clientHeight;
   const ctx = canvasContext(canvas, width, height);
+  const color = theme(canvas);
   const max = Math.max(4, ...days.map(d => d.deployments));
   const top = 12;
   const bottom = height - 29;
@@ -34,40 +40,37 @@ export function activityChart(canvas, state) {
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     for (const value of [...new Set([0, Math.round(max / 4), Math.round(max / 2), Math.round(max * 3 / 4), max])]) {
-      ctx.strokeStyle = '#303442';
+      ctx.strokeStyle = color('--line');
       ctx.beginPath();
       ctx.moveTo(left, y(value));
       ctx.lineTo(right, y(value));
       ctx.stroke();
-      ctx.fillStyle = '#919aaf';
+      ctx.fillStyle = color('--muted');
       ctx.fillText(value, left - 8, y(value));
     }
     days.forEach((day, index) => {
       const size = Math.min(slot * .41, 33);
       const value = day.deployments;
       if (value) {
-        const fill = ctx.createLinearGradient(0, y(value), 0, bottom);
-        fill.addColorStop(0, index === hovered ? '#d5ffab' : '#b8ed7f');
-        fill.addColorStop(1, '#4b7139');
-        ctx.fillStyle = fill;
+        ctx.fillStyle = color(index === hovered ? '--accent-hover' : '--accent');
         ctx.beginPath();
         ctx.roundRect(x(index) - size / 2, y(value), size, bottom - y(value), [3, 3, 0, 0]);
         ctx.fill();
       }
       if (day.regressions) {
-        ctx.fillStyle = '#ff9e98';
+        ctx.fillStyle = color('--red');
         ctx.beginPath();
         ctx.arc(x(index), y(day.regressions), 3.6, 0, Math.PI * 2);
         ctx.fill();
       }
       if (index % Math.max(1, Math.ceil(days.length / Math.floor(Math.max(4, width / 60)))) === 0) {
-        ctx.fillStyle = '#9da5b8';
+        ctx.fillStyle = color('--muted');
         ctx.textAlign = 'center';
         ctx.fillText(dateLabel.format(day.date), x(index), bottom + 15);
       }
     });
     if (hovered >= 0) {
-      ctx.strokeStyle = '#a4d27c70';
+      ctx.strokeStyle = color('--muted');
       ctx.setLineDash([3, 4]);
       ctx.beginPath();
       ctx.moveTo(x(hovered), top);
@@ -111,6 +114,7 @@ export function dependencyGraph(stage, graph, selected) {
   stage.style.height = height + 'px';
   const canvas = stage.querySelector('canvas');
   const ctx = canvasContext(canvas, width, height);
+  const color = theme(canvas);
   const points = new Map();
   const connected = new Set([selected]);
   for (const edge of edges) {
@@ -140,7 +144,7 @@ export function dependencyGraph(stage, graph, selected) {
     const startY = start.y + offset;
     const endY = end.y + offset;
     const active = selected && [edge.source, edge.target].includes(selected);
-    ctx.strokeStyle = active ? '#bef581' : selected ? '#3b4258' : '#8595bd';
+    ctx.strokeStyle = color(active ? '--accent' : selected ? '--line' : '--muted');
     ctx.lineWidth = active ? 2 : 1.25;
     ctx.beginPath();
     ctx.moveTo(from, startY);

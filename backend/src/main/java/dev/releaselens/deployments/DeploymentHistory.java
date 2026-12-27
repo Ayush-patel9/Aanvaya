@@ -23,10 +23,12 @@ class DeploymentHistory {
 
     private final JdbcClient jdbc;
     private final ProjectCatalog catalog;
+    private final DeploymentCache cache;
 
-    DeploymentHistory(JdbcClient jdbc, ProjectCatalog catalog) {
+    DeploymentHistory(JdbcClient jdbc, ProjectCatalog catalog, DeploymentCache cache) {
         this.jdbc = jdbc;
         this.catalog = catalog;
+        this.cache = cache;
     }
 
     record Deployment(UUID id, UUID projectId, String serviceKey, String environmentKey, String provider,
@@ -67,6 +69,9 @@ class DeploymentHistory {
                     RETURNING *
                 ), queued AS (
                     INSERT INTO deployment_outbox (deployment_id) SELECT id FROM inserted
+                ), revised AS (
+                    UPDATE projects SET deployment_revision = deployment_revision + 1
+                    WHERE id = :projectId AND EXISTS (SELECT 1 FROM inserted)
                 )
                 SELECT * FROM inserted
                 """)
@@ -107,18 +112,35 @@ class DeploymentHistory {
         return new Registration(existing, false);
     }
 
-    List<Deployment> list(UUID projectId, String serviceKey, String environmentKey, int limit, int offset) {
+    List<Deployment> list(UUID projectId, String serviceKey, String environmentKey, String query, int limit, int offset) {
+        if (cache.enabled() && serviceKey == null && environmentKey == null && query.isEmpty() && offset == 0) {
+            long revision = jdbc.sql("SELECT deployment_revision FROM projects WHERE id = :id")
+                    .param("id", projectId).query(Long.class).optional()
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Project not found"));
+            var recent = cache.recent(projectId, revision, () -> select(projectId, null, null, "", 100, 0));
+            return recent.subList(0, Math.min(limit, recent.size()));
+        }
         catalog.requireProject(projectId);
+        return select(projectId, serviceKey, environmentKey, query, limit, offset);
+    }
+
+    private List<Deployment> select(UUID projectId, String serviceKey, String environmentKey, String query,
+            int limit, int offset) {
         return jdbc.sql("""
                 SELECT * FROM deployments
                 WHERE project_id = :projectId
                   AND service_key = COALESCE(:serviceKey, service_key)
                   AND environment_key = COALESCE(:environmentKey, environment_key)
+                  AND (:query = '' OR strpos(lower(service_key), lower(:query)) > 0
+                       OR strpos(lower(environment_key), lower(:query)) > 0
+                       OR strpos(lower(version), lower(:query)) > 0
+                       OR strpos(commit_sha, lower(:query)) > 0)
                 ORDER BY deployed_at DESC, id DESC LIMIT :limit OFFSET :offset
                 """)
                 .param("projectId", projectId)
                 .param("serviceKey", serviceKey, Types.VARCHAR)
                 .param("environmentKey", environmentKey, Types.VARCHAR)
+                .param("query", query, Types.VARCHAR)
                 .param("limit", limit)
                 .param("offset", offset)
                 .query(Deployment.class)

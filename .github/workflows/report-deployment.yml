@@ -1,14 +1,14 @@
-name: Report deployment to ReleaseLens
+name: Report deployment to Aanvaya
 
 on:
   workflow_call:
     inputs:
       base_url:
-        description: HTTPS base URL of the ReleaseLens API
+        description: HTTPS base URL of the Aanvaya API
         required: true
         type: string
       project_id:
-        description: ReleaseLens project UUID
+        description: Aanvaya project UUID
         required: true
         type: string
       service_key:
@@ -61,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$RELEASELENS_BASE_URL" != https://* || ! "$PROJECT_ID" =~ ^[[:xdigit:]-]{36}$ ]]; then
-            echo "Provide an HTTPS ReleaseLens URL and a project UUID." >&2
+            echo "Provide an HTTPS Aanvaya URL and a project UUID." >&2
             exit 1
           fi
           payload=$(jq -n \
@@ -81,6 +81,6 @@ jobs:
             --data "$payload" \
             "${RELEASELENS_BASE_URL%/}/api/v1/ingest/projects/$PROJECT_ID/deployments")
           case "$status" in
-            200|201) echo "ReleaseLens recorded the deployment (HTTP $status)." ;;
-            *) echo "ReleaseLens rejected the deployment (HTTP $status)." >&2; exit 1 ;;
+            200|201) echo "Aanvaya recorded the deployment (HTTP $status)." ;;
+            *) echo "Aanvaya rejected the deployment (HTTP $status)." >&2; exit 1 ;;
           esac

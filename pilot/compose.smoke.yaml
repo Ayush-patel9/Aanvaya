@@ -10,3 +10,8 @@ services:
     depends_on:
       github-fixture:
         condition: service_started
+  ollama-fixture:
+    image: python:3.13-alpine
+    command: ["python3", "/fixture.py"]
+    volumes:
+      - ./pilot/ollama_fixture.py:/fixture.py:ro

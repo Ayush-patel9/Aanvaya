@@ -1,10 +1,10 @@
 # Java backend pipeline
 
-GitHub Actions and signed GitHub webhooks enter through the ReleaseLens API. PostgreSQL stores the deployment and outbox record together. The API publishes the outbox event to Kafka. Independent Spring Boot workers collect evidence, classify rollout signals, assemble reports, and index project knowledge.
+GitHub Actions and signed GitHub webhooks enter through the Aanvaya API. PostgreSQL stores the deployment and outbox record together. The API publishes the outbox event to Kafka. Independent Spring Boot workers collect evidence, classify rollout signals, assemble reports, and index project knowledge.
 
 ```mermaid
 flowchart LR
-    GitHub[GitHub or Actions] --> API[ReleaseLens API]
+    GitHub[GitHub or Actions] --> API[Aanvaya API]
     API -->|Record deployment| PG[(PostgreSQL)]
     API -->|Publish outbox event| Kafka[(Kafka)]
     Kafka --> Telemetry[Telemetry worker]
@@ -40,7 +40,9 @@ flowchart LR
 | `investigation-worker` | Assembles telemetry, changes, regression, root cause, and dependency evidence after all jobs finish. |
 | `knowledge-worker` | Persists searchable investigation documents and deployment, service, environment, and commit graph facts. |
 
-The workers run separately from the same Java 21 artifact. Each process enables its own role. PostgreSQL stores jobs, evidence, reports, retrieval documents, and graph relations. Redis caches final API responses for five minutes. The API can read PostgreSQL if Redis is empty or unavailable.
+The workers run separately from the same Java 21 artifact. Each process enables its own role. PostgreSQL stores jobs, evidence, reports, retrieval documents, and graph relations. Redis caches completed investigation responses for five minutes and the newest 100 unfiltered deployments per project for one minute. The pipeline Compose stack enables both caches. Set `RELEASELENS_DEPLOYMENT_CACHE_ENABLED=false` to disable deployment caching in that stack, or set it to `true` with `REDIS_HOST` and `REDIS_PORT` for a native API connected to Redis.
+
+Every newly recorded rollout advances its project's deployment revision in the same transaction as the deployment and outbox insert. Redis keys include that revision, so a subsequent request sees the new deployment even while the old key is still within its TTL. Search, filtered queries, and later pages read PostgreSQL directly. Cached reads also fall back to PostgreSQL when Redis is unavailable.
 
 ## Run the stack
 
@@ -109,12 +111,12 @@ The worker reads the Prometheus counter `http_server_request_duration_seconds_co
 
 | Attribute | Value |
 | --- | --- |
-| `releaselens.project.id` | Registered ReleaseLens project UUID |
+| `releaselens.project.id` | Registered Aanvaya project UUID |
 | `service.name` | Registered service key |
 | `deployment.environment.name` | Registered environment key |
 | `service.version` | Version in the deployment record, or the commit SHA for native GitHub webhooks |
 
-Set these attributes on the **deployed application** that emits HTTP metrics and traces. For example, set the following values on the `checkout` workload in production, replacing the project UUID and version with the values registered in ReleaseLens.
+Set these attributes on the **deployed application** that emits HTTP metrics and traces. For example, set the following values on the `checkout` workload in production, replacing the project UUID and version with the values registered in Aanvaya.
 
 ```sh
 export OTEL_SERVICE_NAME=checkout
@@ -196,7 +198,7 @@ The service listens on loopback by default. Compose gives it an internal address
 
 ### XGBoost RCA ranking
 
-By default ReleaseLens ranks trace hypotheses by the change in sampled trace counts. A trained XGBoost artifact can rerank those candidates. It uses baseline and release sample counts, their difference, and the signal type. The report records the scoring method, model version, and candidate scores.
+By default Aanvaya ranks trace hypotheses by the change in sampled trace counts. A trained XGBoost artifact can rerank those candidates. It uses baseline and release sample counts, their difference, and the signal type. The report records the scoring method, model version, and candidate scores.
 
 Export confirmed and rejected reviews using the database owner or an approved read-only account. Keep the export local to the installation.
 
@@ -230,7 +232,7 @@ The Java tests cover bounded HTTP responses. The pipeline smoke check verifies n
 
 ## Developer tooling
 
-The optional Codex skills used during development include writing plans, systematic debugging, verification before completion, frontend design, and security audit. Context Mode can reduce tool output retained in an agent session. These tools are installed per developer and are not required to run ReleaseLens.
+The optional Codex skills used during development include writing plans, systematic debugging, verification before completion, frontend design, and security audit. Context Mode can reduce tool output retained in an agent session. These tools are installed per developer and are not required to run Aanvaya.
 
 Run the project checks from the repository root.
 

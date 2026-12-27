@@ -1,23 +1,23 @@
 import { client } from './api.js';
 import { icon } from './icons.js';
-import { sampleProject, sampleDeployments, sampleSummaries, sampleReport } from './sample.js';
+import { debouncedSearch } from './search.js';
 import { activityChart, dependencyGraph } from './graphics.js';
 import { pages, escape, route, overview, deployments, deploymentResults, investigations, dependencies, graphCalls, evaluation } from './views.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
-const sampleReviews = new Map();
+const pageSize = 25;
+const emptyHistory = () => ({ items: [], offset: 0, more: false, loading: false, error: '' });
 const state = {
-  projects: [sampleProject], project: sampleProject, deployments: sampleDeployments,
-  summaries: new Map(sampleSummaries.map(s => [s.deploymentId, s])), evaluation: null,
+  projects: [], project: null, deployments: [], services: [], environments: [],
+  summaries: new Map(), evaluation: null, history: emptyHistory(),
   api: null, grafanaUrl: '', days: 7, service: '', environment: '', filter: '', queue: 'all',
-  report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '', workspaceError: '', node: null, menu: false,
+  report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '', node: null, menu: false,
 };
 let workspaceRequest;
 let detailRequest;
 let detailKey = '';
 let toastTimer;
-let frame;
 
 function locationRoute() {
   const [, view, id] = location.hash.split('/');
@@ -40,48 +40,72 @@ function toast(message) {
   toastTimer = setTimeout(() => { document.querySelector('#toast').textContent = ''; }, 3500);
 }
 
-function sampleEvaluation() {
-  const all = [...sampleReviews.values()].flat();
-  const top = all.filter(r => r.candidateRank === 1 && r.verdict !== 'UNSURE');
-  const confirmed = top.filter(r => r.verdict === 'CONFIRMED').length;
-  return { candidates: 4, reviewed: all.length, topCandidateDecisions: top.length,
-    confirmed: all.filter(r => r.verdict === 'CONFIRMED').length,
-    rejected: all.filter(r => r.verdict === 'REJECTED').length, unsure: all.filter(r => r.verdict === 'UNSURE').length,
-    reviewCoverage: all.length / 4, topCandidateConfirmationRate: top.length ? confirmed / top.length : null };
+function welcome() {
+  return `<main id="main" class="welcome" tabindex="-1">
+    <div class="welcome-shell">
+      <section class="welcome-form">
+        <a class="brand" href="${route('overview')}"><img src="./mark.svg" alt="">Aanvaya</a>
+        <div class="welcome-copy">
+          <h1>Connect your workspace</h1>
+          <p>Use your administrator token to view deployments, review regressions, and investigate what changed.</p>
+        </div>
+        <form id="connection-form">
+          <label for="api-token">Administrator token</label>
+          <input id="api-token" class="field" name="token" type="password" required autocomplete="off" spellcheck="false" placeholder="Enter your token">
+          <p id="connection-error" role="alert"></p>
+          <button class="btn primary" type="submit">Connect workspace ${icon('arrow', 17)}</button>
+        </form>
+        <p class="connection-note">${icon('key', 14)} Your token is kept in memory for this tab.</p>
+      </section>
+      <section class="welcome-flow" aria-labelledby="release-flow-title">
+        <h2 id="release-flow-title">From rollout to evidence</h2>
+        <ol class="release-flow">
+          <li><span>${icon('deploy', 22)}</span><div><strong>Deploy</strong><p>Record successful rollouts from GitHub.</p></div></li>
+          <li><span>${icon('pulse', 22)}</span><div><strong>Compare</strong><p>See what changed in errors and latency.</p></div></li>
+          <li><span>${icon('graph', 22)}</span><div><strong>Investigate</strong><p>Follow traces and review suspected causes.</p></div></li>
+        </ol>
+      </section>
+    </div>
+  </main>`;
 }
 
 function render() {
+  if (!state.api) {
+    document.title = 'Aanvaya';
+    if (!app.querySelector('.welcome')) app.innerHTML = welcome();
+    return;
+  }
+
   const dailyCountsOpen = app.querySelector('.activity-details')?.open;
   const page = locationRoute();
   const selected = selectedDeployment(page);
   const current = pages[page.view][0];
   const project = state.project;
   const label = project?.name ?? 'No project selected';
-  document.title = `${current} · ReleaseLens`;
+  document.title = `${current} | Aanvaya`;
   const views = { overview, deployments, investigations, dependencies, evaluation };
-  const content = !project ? `<div class="heading"><div><div class="eyebrow">Workspace</div><h1>No projects yet</h1><p>Register a project and its deployment targets to start monitoring releases.</p></div></div>`
-    : views[page.view](state, selected);
+  const content = project ? views[page.view](state, selected)
+    : `<div class="heading"><div><h1>No projects yet</h1><p>Register a project and its deployment targets to start monitoring releases.</p></div></div>
+      <a class="btn" href="https://github.com/Ayush-patel9/Aanvaya/blob/main/README.md#api">Project setup ${icon('external', 14)}</a>`;
 
   app.innerHTML = `<div class="shell"><aside class="sidebar ${state.menu ? 'open' : ''}" id="sidebar" aria-label="Sidebar">
-      <a class="brand" href="${route('overview')}"><img src="./mark.svg" alt="">ReleaseLens</a>
-      <button class="workspace" type="button" data-action="workspace" aria-label="Switch project">
-        <span class="avatar">${escape(label.split(' ').slice(0, 2).map(word => word[0]).join('').toUpperCase())}</span>
-        <span><strong>${escape(label)}</strong><small>${escape(project?.repository ?? 'Select a project')}</small></span>${icon('down', 13)}
+      <a class="brand" href="${route('overview')}"><img src="./mark.svg" alt="">Aanvaya</a>
+      <button class="workspace" type="button" data-action="workspace" aria-label="Switch project, ${escape(label)}">
+        <span class="avatar">${escape(label.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase())}</span>
+        <span><strong>${escape(label)}</strong><small>${escape(project?.repository ?? 'Workspace')}</small></span>${icon('down', 13)}
       </button>
-      <div class="nav-label">WORKSPACE</div>
       <nav aria-label="Main navigation">${Object.entries(pages).map(([key, [name, glyph]]) =>
-        `<a class="nav-link" href="${route(key)}" ${key === page.view ? 'aria-current="page"' : ''}>${icon(glyph, 16)}${name}</a>`).join('')}</nav>
-      <div class="sidebar-footer"><div class="source-status"><span class="inline"><i class="dot ${state.api ? '' : 'demo'}"></i>${state.api ? 'Live workspace' : 'Sample workspace'}</span>
-        <button type="button" data-action="connect">${state.api ? 'Manage' : 'Connect'}</button></div></div>
+        `<a class="nav-link" href="${route(key)}" ${key === page.view ? 'aria-current="page"' : ''}>${icon(glyph, 17)}${name}</a>`).join('')}</nav>
+      <div class="sidebar-footer"><div class="source-status"><span class="inline"><i class="dot"></i>Connected</span>
+        <button type="button" data-action="connect">Manage</button></div></div>
     </aside><div><header class="topbar"><div class="crumbs">
       <button class="btn icon-btn mobile-menu" data-action="menu" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="${state.menu}">${icon('menu', 17)}</button>
       <span class="muted">${escape(label)}</span>${icon('right', 12)}<strong>${current}</strong></div>
-      <div class="top-actions">${state.api ? '' : '<span class="badge info mobile-sample">Sample</span>'}<button class="btn search-button" data-action="search" aria-label="Search workspace">${icon('search', 15)}<span>Search</span><kbd class="kbd">⌘ K</kbd></button>
-      ${state.api ? `<button class="btn icon-btn" data-action="refresh" aria-label="Refresh data" title="Refresh data">${icon('refresh', 16)}</button>`
-        : `<button class="btn" data-action="connect" aria-label="Connect API">${icon('key', 15)}<span class="connect-label">Connect API</span></button>`}</div></header>
-      <main id="main" class="content" tabindex="-1"><div class="page-enter">
-      ${state.workspaceError ? `<div class="notice" role="alert">${escape(state.workspaceError)}</div>` : ''}${content}
-      </div></main></div></div>`;
+      <div class="top-actions">
+        <button class="btn search-button" data-action="search" aria-label="Search workspace">${icon('search', 16)}<span>Search workspace</span><kbd class="kbd">⌘ K</kbd></button>
+        <button class="btn icon-btn" data-action="refresh" aria-label="Refresh data" title="Refresh data">${icon('refresh', 16)}</button>
+      </div></header>
+      <main id="main" class="content" tabindex="-1">${content}</main></div></div>`;
   if (dailyCountsOpen) app.querySelector('.activity-details')?.setAttribute('open', '');
   draw();
 }
@@ -103,12 +127,7 @@ async function loadDetail(force = false) {
   detailKey = key;
   detailRequest?.abort();
   Object.assign(state, { report: null, reviews: [], advanced: null, historicalRelease: null, currentBaselineId: undefined, detailError: '', node: null });
-  if (!key) return;
-  if (!state.api) {
-    state.report = sampleReport(selected);
-    state.reviews = sampleReviews.get(key) ?? [];
-    return;
-  }
+  if (!key || !state.api || !state.project) return;
   const pending = new AbortController();
   detailRequest = pending;
   try {
@@ -141,31 +160,42 @@ async function loadDetail(force = false) {
   if (!pending.signal.aborted) render();
 }
 
-function loadSample() {
+function disconnect() {
   workspaceRequest?.abort();
   detailRequest?.abort();
+  historySearch.cancel();
+  quickSearch.cancel();
   detailKey = '';
-  Object.assign(state, { api: null, project: sampleProject, projects: [sampleProject], deployments: sampleDeployments,
-    summaries: new Map(sampleSummaries.map(s => [s.deploymentId, s])), evaluation: sampleEvaluation(),
-    report: null, reviews: [], advanced: null, historicalRelease: null, workspaceError: '', detailError: '', filter: '', service: '', environment: '' });
+  Object.assign(state, { api: null, project: null, projects: [], deployments: [], services: [], environments: [],
+    summaries: new Map(), evaluation: null, history: emptyHistory(), grafanaUrl: '', queue: 'all',
+    report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '',
+    filter: '', service: '', environment: '', node: null, menu: false });
   location.hash = route('overview');
   render();
+  app.querySelector('#api-token')?.focus();
 }
 
 async function loadWorkspace(project, api = state.api, projects = state.projects) {
   workspaceRequest?.abort();
   const request = new AbortController();
   workspaceRequest = request;
-  const result = project ? await api.workspace(project.id, request.signal) : { deployments: [], summaries: [], evaluation: null };
+  const result = project ? await api.workspace(project.id, request.signal)
+    : { deployments: [], summaries: [], evaluation: null, services: [], environments: [] };
   if (request.signal.aborted) return;
   detailRequest?.abort();
+  historySearch.cancel();
   detailKey = '';
+  if (project?.id !== state.project?.id) {
+    Object.assign(state, { filter: '', service: '', environment: '', queue: 'all', history: emptyHistory() });
+  }
   Object.assign(state, { api, project, projects, deployments: result.deployments,
+    services: result.services, environments: result.environments,
     summaries: new Map(result.summaries.map(s => [s.deploymentId, s])), evaluation: result.evaluation,
-    report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '', workspaceError: '' });
+    report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '' });
   if (dialog.open) dialog.close();
   loadDetail();
   render();
+  if (locationRoute().view === 'deployments') requestHistory(state.history.offset, true);
 }
 
 function openDialog(title, body) {
@@ -176,30 +206,73 @@ function openDialog(title, body) {
   dialog.showModal();
 }
 function connectionDialog() {
-  openDialog(state.api ? 'API connection' : 'Connect ReleaseLens',
-    `<p class="muted">Enter the administrator token for this ReleaseLens server. Reloading the page clears the token.</p>
-    <form id="connection-form"><label for="api-token">Administrator token</label><input id="api-token" class="field" name="token" type="password" required autocomplete="off" autofocus>
-    <p id="connection-error" role="alert" class="muted"></p>
-    <div class="dialog-actions">${state.api ? '<button class="btn" type="button" data-action="disconnect">Disconnect</button>' : ''}
-    <button class="btn primary" type="submit">Connect</button></div></form>`);
+  openDialog('Workspace connection', `<p class="muted">Disconnect to clear your administrator token from this tab.</p>
+    <div class="dialog-actions"><button class="btn" type="button" data-action="disconnect">Disconnect</button></div>`);
 }
 function workspaceDialog() {
   openDialog('Switch project', `<div class="search-results">${state.projects.length ? state.projects.map(project =>
     `<button class="btn" data-project="${escape(project.id)}">${icon('stack', 15)} ${escape(project.name)}${project.id === state.project?.id ? icon('check', 14) : ''}</button>`).join(' ')
-    : '<p class="muted">No registered projects.</p>'}</div>
-    ${state.api ? '' : '<div class="dialog-actions"><button class="btn primary" data-action="connect">Connect API</button></div>'}`);
+    : '<p class="muted">No registered projects.</p>'}</div>`);
 }
-function searchResults(query = '') {
+
+const historySearch = debouncedSearch(async ({ api, project, query, service, environment, offset }, signal) => {
+  try {
+    const result = await api.searchDeployments(project, { query, service, environment, limit: pageSize + 1, offset }, signal);
+    if (signal.aborted) return;
+    state.history = { items: result.slice(0, pageSize), more: result.length > pageSize, offset, loading: false, error: '' };
+  } catch (error) {
+    if (signal.aborted) return;
+    state.history = { ...emptyHistory(), offset, error: error.message };
+  }
+  updateHistory();
+});
+
+function updateHistory() {
+  const results = document.querySelector('#release-results');
+  if (!results) return;
+  results.setAttribute('aria-busy', String(state.history.loading));
+  results.innerHTML = deploymentResults(state);
+}
+
+function requestHistory(offset = 0, immediate = false) {
+  if (!state.project || !state.api) return;
+  state.history = { ...emptyHistory(), offset, loading: true };
+  updateHistory();
+  historySearch.request({ api: state.api, project: state.project.id, query: state.filter.trim(),
+    service: state.service, environment: state.environment, offset }, immediate);
+}
+
+function searchResults(query, releases) {
   const term = query.trim().toLowerCase();
-  return Object.entries(pages).filter(([, [name]]) => name.toLowerCase().includes(term)).map(([key, [name, glyph]]) =>
-    `<a href="${route(key)}">${icon(glyph, 15)}${name}</a>`).join('') + state.deployments
-    .filter(d => `${d.serviceKey} ${d.version} ${d.commitSha}`.toLowerCase().includes(term)).slice(0, 8)
-    .map(d => `<a href="${route('investigations', d.id)}">${icon('deploy', 15)}${escape(d.serviceKey)} <small>${escape(d.version)}</small></a>`).join('');
+  const links = Object.entries(pages).filter(([, [name]]) => name.toLowerCase().includes(term))
+    .map(([key, [name, glyph]]) => `<a href="${route(key)}">${icon(glyph, 16)}${name}</a>`).join('');
+  const matches = releases.map(d => `<a href="${route('investigations', d.id)}">${icon('deploy', 16)}
+    <span>${escape(d.serviceKey)} <small>${escape(d.version)} · ${escape(d.environmentKey)}</small></span></a>`).join('');
+  return links + matches || '<p class="muted">No matches.</p>';
 }
+
+const quickSearch = debouncedSearch(async ({ api, project, query, results }, signal) => {
+  try {
+    const releases = await api.searchDeployments(project, { query, limit: 8, offset: 0 }, signal);
+    if (!signal.aborted) results.innerHTML = searchResults(query, releases);
+  } catch (error) {
+    if (!signal.aborted) results.innerHTML = `<p class="notice" role="alert">${escape(error.message)}</p>`;
+  } finally {
+    if (!signal.aborted) results.setAttribute('aria-busy', 'false');
+  }
+});
+
 function searchDialog() {
-  openDialog('Search workspace', `<input id="quick-search" class="field" type="search" aria-label="Search pages and deployments" placeholder="Find a page or release…" autofocus>
-    <div class="search-results" id="search-results">${searchResults()}</div>`);
+  if (!state.api) return;
+  quickSearch.cancel();
+  openDialog('Search workspace', `<input id="quick-search" class="field" type="search" aria-label="Search pages and deployments" maxlength="150" placeholder="Find a page or release…" autofocus>
+    <div class="search-results" id="search-results" aria-live="polite">${searchResults('', state.deployments.slice(0, 5))}</div>`);
 }
+
+dialog.addEventListener('close', () => {
+  if (!dialog.open) quickSearch.cancel();
+});
+
 async function updateInvestigation(button, action) {
   const { api, project, advanced } = state;
   const deployment = detailKey;
@@ -228,12 +301,26 @@ const actions = {
   'generate-brief': button => updateInvestigation(button, 'generateBrief'),
   'create-issue': button => updateInvestigation(button, 'createIssue'),
   connect: connectionDialog, workspace: workspaceDialog, search: searchDialog,
-  dismiss: () => dialog.close(), disconnect: () => { dialog.close(); loadSample(); },
-  menu: () => { state.menu = !state.menu; render(); app.querySelector('.mobile-menu')?.focus(); },
+  dismiss: () => dialog.close(), disconnect: () => { dialog.close(); disconnect(); },
+  menu: () => {
+    state.menu = !state.menu;
+    render();
+    app.querySelector(state.menu ? '.nav-link[aria-current]' : '.mobile-menu')?.focus();
+  },
   'reload-detail': () => { loadDetail(true); render(); },
+  'history-retry': () => requestHistory(state.history.offset, true),
+  'history-previous': () => requestHistory(Math.max(0, state.history.offset - pageSize), true),
+  'history-next': () => requestHistory(state.history.offset + pageSize, true),
   refresh: async button => {
     button.disabled = true;
-    try { await loadWorkspace(state.project); toast('Workspace refreshed'); }
+    const api = state.api;
+    try {
+      const projects = await api.projects();
+      if (api !== state.api) return;
+      const project = projects.find(item => item.id === state.project?.id) ?? projects[0];
+      await loadWorkspace(project, api, projects);
+      toast('Workspace refreshed');
+    }
     catch (error) { if (error.name !== 'AbortError') toast(error.message); }
     finally { button.disabled = false; }
   },
@@ -258,7 +345,6 @@ document.addEventListener('click', async event => {
     const project = state.projects.find(p => p.id === projectButton.dataset.project);
     try {
       await loadWorkspace(project);
-      state.filter = state.service = state.environment = '';
       location.hash = route('overview');
       render();
     } catch (error) { toast(error.message); }
@@ -286,12 +372,23 @@ document.addEventListener('click', async event => {
   }
 });
 document.addEventListener('input', event => {
+  if (event.isComposing) return;
   if (event.target.id === 'release-filter') {
     state.filter = event.target.value;
-    document.querySelector('#release-results').innerHTML = deploymentResults(state);
+    requestHistory();
   }
   if (event.target.id === 'quick-search') {
-    document.querySelector('#search-results').innerHTML = searchResults(event.target.value) || '<p class="muted">No matches</p>';
+    const query = event.target.value.trim();
+    const results = document.querySelector('#search-results');
+    quickSearch.cancel();
+    if (!query || !state.project) {
+      results.setAttribute('aria-busy', 'false');
+      results.innerHTML = searchResults(query, query ? [] : state.deployments.slice(0, 5));
+      return;
+    }
+    results.setAttribute('aria-busy', 'true');
+    results.innerHTML = '<p class="muted">Searching deployments…</p>';
+    quickSearch.request({ api: state.api, project: state.project.id, query, results });
   }
 });
 document.addEventListener('change', event => {
@@ -299,7 +396,7 @@ document.addEventListener('change', event => {
   if (id === 'period') { state.days = Number(value); render(); document.querySelector('#period')?.focus(); }
   if (id === 'service-filter' || id === 'env-filter') {
     state[id === 'service-filter' ? 'service' : 'environment'] = value;
-    document.querySelector('#release-results').innerHTML = deploymentResults(state);
+    requestHistory(0, true);
   }
   if (id === 'graph-release' && value) location.hash = route('dependencies', value);
 });
@@ -313,33 +410,27 @@ document.addEventListener('submit', async event => {
   try {
     if (form.id === 'connection-form') {
       const api = client(data.token.trim());
-      const projects = await api.projects();
-      state.grafanaUrl = (await api.settings()).grafanaUrl;
+      const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
+      state.grafanaUrl = settings.grafanaUrl;
       await loadWorkspace(projects[0], api, projects);
-      toast('Connected to ReleaseLens');
+      window.scrollTo(0, 0);
+      app.querySelector('#main')?.focus({ preventScroll: true });
+      toast('Connected to Aanvaya');
     } else {
       const rank = Number(form.dataset.review);
       const deployment = selectedDeployment();
       const project = state.project;
-      if (!deployment) return;
-      if (state.api) {
-        const api = state.api;
-        const review = await api.review(project.id, deployment.id, rank, data);
-        const stats = await api.evaluation(project.id);
-        if (state.project?.id === project.id && state.api === api) {
-          state.evaluation = stats;
-          if (selectedDeployment()?.id === deployment.id) {
-            state.reviews = [...state.reviews.filter(r => r.candidateRank !== rank), review];
-          }
+      const api = state.api;
+      if (!api || !project || !deployment) return;
+      const review = await api.review(project.id, deployment.id, rank, data);
+      const stats = await api.evaluation(project.id);
+      if (state.project?.id === project.id && state.api === api) {
+        state.evaluation = stats;
+        if (selectedDeployment()?.id === deployment.id) {
+          state.reviews = [...state.reviews.filter(r => r.candidateRank !== rank), review];
         }
-      } else {
-        const existing = sampleReviews.get(deployment.id) ?? [];
-        const updated = [...existing.filter(r => r.candidateRank !== rank), { candidateRank: rank, ...data }];
-        sampleReviews.set(deployment.id, updated);
-        state.reviews = updated;
-        state.evaluation = sampleEvaluation();
+        toast('Review saved');
       }
-      toast(state.api ? 'Review saved' : 'Sample review saved');
       render();
     }
   } catch (error) {
@@ -351,32 +442,24 @@ document.addEventListener('submit', async event => {
   }
 });
 document.addEventListener('keydown', event => {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+  if (state.api && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
     searchDialog();
-  } else if (event.target.id === 'quick-search' && event.key === 'Enter') {
+  } else if (event.target.id === 'quick-search' && event.key === 'Enter' && !event.isComposing) {
     const match = document.querySelector('#search-results a');
     if (match) match.click();
+  } else if (event.key === 'Escape' && state.menu && !dialog.open) {
+    actions.menu();
   }
-});
-document.addEventListener('pointermove', event => {
-  const hero = event.target.closest('.hero');
-  if (!hero || event.pointerType !== 'mouse' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  cancelAnimationFrame(frame);
-  frame = requestAnimationFrame(() => {
-    const rect = hero.getBoundingClientRect();
-    hero.style.setProperty('--x', `${event.clientX - rect.left}px`);
-    hero.style.setProperty('--y', `${event.clientY - rect.top}px`);
-  });
 });
 let resizeTimer;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(draw, 70); });
 window.addEventListener('hashchange', () => {
   state.menu = false;
+  historySearch.cancel();
   loadDetail();
   render();
+  if (locationRoute().view === 'deployments') requestHistory(state.history.offset, true);
   window.scrollTo(0, 0);
 });
-state.evaluation = sampleEvaluation();
-loadDetail();
 render();

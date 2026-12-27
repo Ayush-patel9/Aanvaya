@@ -1,10 +1,10 @@
 # Kafka deployment events
 
-ReleaseLens writes a deployment and its outbox entry in the same PostgreSQL transaction. The API acknowledges the committed deployment. A background publisher reads pending entries, publishes them to Kafka, and records the broker acknowledgement in PostgreSQL. Both GitHub ingestion paths use this flow.
+Aanvaya writes a deployment and its outbox entry in the same PostgreSQL transaction. The API acknowledges the committed deployment. A background publisher reads pending entries, publishes them to Kafka, and records the broker acknowledgement in PostgreSQL. Both GitHub ingestion paths use this flow.
 
 ```mermaid
 flowchart LR
-    GitHub[GitHub webhook or Actions] --> API[ReleaseLens API]
+    GitHub[GitHub webhook or Actions] --> API[Aanvaya API]
     API -->|One transaction| DB[(Deployments and outbox)]
     DB -->|Pending entries| Publisher[Outbox publisher]
     Publisher -->|Deployment recorded event| Kafka[(Kafka)]
@@ -40,7 +40,7 @@ For a native API process, start the broker and topic initializer with `docker co
 | Value | UTF-8 JSON |
 | Event type and schema version | `deployment.recorded`, version `1` |
 | Event ID | Immutable deployment UUID, also found at `deployment.id` |
-| Event time | `occurredAt`, the time ReleaseLens recorded the deployment |
+| Event time | `occurredAt`, the time Aanvaya recorded the deployment |
 | Deployment fields | Project ID, service and environment keys, provider, external deployment ID, version, commit SHA, rollout time, and receipt time |
 
 The producer provides at-least-once delivery. A process failure after Kafka acknowledges the record and before PostgreSQL records publication can cause a repeat delivery. Consumers should deduplicate using `eventId` and compare deployment timestamps for rollout order. The publisher uses PostgreSQL row locks to let multiple API instances drain the same outbox. [PostgreSQL locking clauses](https://www.postgresql.org/docs/16/sql-select.html#SQL-FOR-UPDATE-SHARE)

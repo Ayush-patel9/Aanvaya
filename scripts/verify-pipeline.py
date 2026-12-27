@@ -28,7 +28,8 @@ ADMIN = os.environ["RELEASELENS_SMOKE_ADMIN_TOKEN"]
 COMPOSE = [
     "docker", "compose", "--project-name", os.environ["RELEASELENS_SMOKE_PROJECT"],
     "--env-file", os.environ["RELEASELENS_SMOKE_ENV"], "-f", "compose.yaml",
-    "-f", "compose.observability.yaml", "-f", "compose.kafka.yaml", "-f", "compose.pipeline.yaml", "-f", "pilot/compose.smoke.yaml",
+    "-f", "compose.observability.yaml", "-f", "compose.kafka.yaml", "-f", "compose.pipeline.yaml",
+    "-f", "compose.ai.yaml", "-f", "pilot/compose.smoke.yaml",
 ]
 
 
@@ -376,6 +377,28 @@ def verify_pilot():
         Path(output).write_text(json.dumps(manifest, indent=2) + "\n")
 
 
+def verify_briefs(regression_url, baseline_url):
+    _, investigation = request(regression_url, (200,), ADMIN)
+    _, advanced = request(regression_url + "/advanced", (200,), ADMIN)
+    assert advanced["llmEnabled"] and advanced["brief"] is None, advanced
+
+    request(baseline_url + "/brief", (502,), ADMIN, method="PUT")
+    assert request(baseline_url + "/advanced", (200,), ADMIN)[1]["brief"] is None
+    _, brief = request(regression_url + "/brief", (200,), ADMIN, method="PUT")
+    assert brief["model"] == "smoke-model", brief
+    assert "[regression]" in brief["text"] and "[candidate-1]" in brief["text"], brief
+    assert request(regression_url + "/advanced", (200,), ADMIN)[1]["brief"] == brief
+
+    subprocess.run(COMPOSE + ["stop", "ollama-fixture"], check=True, timeout=45)
+    try:
+        assert request(regression_url + "/brief", (200,), ADMIN, method="PUT")[1] == brief
+        request(baseline_url + "/brief", (502,), ADMIN, method="PUT")
+        assert request(regression_url, (200,), ADMIN)[1] == investigation
+    finally:
+        subprocess.run(COMPOSE + ["start", "ollama-fixture"], check=True, timeout=45)
+    print("LangGraph formatted a saved regression brief, rejected an invented citation, and preserved reports during model outage.", flush=True)
+
+
 def verify_failure_paths():
     project_id, project_url, token = enroll("ci-failure-paths")
     now = datetime.now(timezone.utc)
@@ -427,15 +450,17 @@ def verify_failure_paths():
 def main():
     wait_for("API readiness", lambda: request(API + "/actuator/health/readiness", (200, 503))[0] == 200)
     with urlopen(API + "/", timeout=25) as console:
-        assert console.url.endswith("/console/index.html") and b"ReleaseLens" in console.read()
+        assert console.url.endswith("/console/index.html") and b"<title>Aanvaya</title>" in console.read()
     request(f"{API}/api/v1/projects", (401,))
     _, project = request(f"{API}/api/v1/projects", (201,), ADMIN, {
         "slug": "ci-pipeline", "name": "CI pipeline", "repository": "releaselens/ci",
     })
     project_id = project["project"]["id"]
     project_url = f"{API}/api/v1/projects/{project_id}"
+    history_url = project_url + "/deployments"
     request(project_url + "/services", (201,), ADMIN, {"key": "checkout"})
     request(project_url + "/environments", (201,), ADMIN, {"key": "production"})
+    assert request(history_url, (200,), ADMIN)[1] == []
 
     intake = f"{API}/api/v1/ingest/projects/{project_id}/deployments"
     deployed_at = datetime.now(timezone.utc) - timedelta(seconds=15)
@@ -445,11 +470,23 @@ def main():
         "externalDeploymentId": "ci-deployment", "version": "v1", "commitSha": "a" * 40,
         "deployedAt": deployed_at.isoformat(),
     }
-    _, deployment = request(intake, (201,), project["ingestionToken"], release)
-    _, replay = request(intake, (200,), project["ingestionToken"], release)
-    assert deployment["id"] == replay["id"]
+    subprocess.run(COMPOSE + ["stop", "kafka"], check=True, timeout=45)
+    try:
+        _, deployment = request(intake, (201,), project["ingestionToken"], release)
+        _, replay = request(intake, (200,), project["ingestionToken"], release)
+        assert deployment["id"] == replay["id"]
+        report_url = investigation_url(project_url, deployment)
+        _, queued = request(report_url, (202,), ADMIN)
+        assert queued["phase"] == "OUTBOX" and queued["publishedAt"] is None, queued
+    finally:
+        subprocess.run(COMPOSE + ["start", "kafka"], check=True, timeout=45)
+    assert request(history_url, (200,), ADMIN)[1] == [deployment]
+    assert request(history_url + "?q=PRODUCTION&serviceKey=checkout", (200,), ADMIN)[1] == [deployment]
+    assert request(history_url + "?q=%25", (200,), ADMIN)[1] == []
+    list_key = f"aanvaya:deployments:v1:{project_id}:1"
+    ttl = subprocess.check_output(COMPOSE + ["exec", "-T", "redis", "redis-cli", "TTL", list_key], text=True, timeout=15)
+    assert 0 < int(ttl) <= 60
     deployment_id = deployment["id"]
-    report_url = f"{project_url}/deployments/{deployment_id}/investigation"
     request(report_url, (401,), project["ingestionToken"])
     request(f"{API}/api/v1/projects/{uuid4()}/deployments/{deployment_id}/investigation", (404,), ADMIN)
 
@@ -493,6 +530,7 @@ def main():
         webhook = pool.submit(verify_regression, project_id, project_url, deployment)
         verify_pilot()
         release_report_url = webhook.result()
+    verify_briefs(release_report_url, report_url)
     verify_evaluation(project_url, release_report_url)
     request(release_report_url + "/evaluation/1", (200,), ADMIN, {"verdict": "CONFIRMED"}, "PUT")
     _, follow_up = request(intake, (201,), project["ingestionToken"], {
@@ -507,13 +545,16 @@ def main():
     print("Kafka receipts, project rule snapshots, and confirmed incident retrieval passed.", flush=True)
     verify_failure_paths()
 
+    _, latest = request(history_url, (200,), ADMIN)
+    assert latest[0]["id"] == follow_up["id"], latest
     key = f"releaselens:investigation:v1:{project_id}:{deployment_id}"
     assert request(report_url, (200,), ADMIN)[1] == report
     ttl = subprocess.check_output(COMPOSE + ["exec", "-T", "redis", "redis-cli", "TTL", key], text=True, timeout=15)
     assert 0 < int(ttl) <= 300
     subprocess.run(COMPOSE + ["stop", "redis"], check=True, timeout=30)
     assert request(report_url, (200,), ADMIN)[1] == report
-    print("Redis cached the completed report and PostgreSQL served it during the cache outage.", flush=True)
+    assert request(history_url, (200,), ADMIN)[1] == latest
+    print("Redis cached deployment history and completed reports. PostgreSQL served both during the cache outage.", flush=True)
 
     wait_for("authenticated API metrics scrape", api_is_scraped, timeout=40)
     print("Prometheus scraped the authenticated API endpoint.", flush=True)

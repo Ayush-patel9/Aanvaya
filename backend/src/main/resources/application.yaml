@@ -66,6 +66,7 @@ releaselens:
   metrics-token: ${RELEASELENS_METRICS_TOKEN:}
   github-webhook-key: ${RELEASELENS_GITHUB_WEBHOOK_KEY:}
   investigation-cache-enabled: ${RELEASELENS_INVESTIGATION_CACHE_ENABLED:false}
+  deployment-cache-enabled: ${RELEASELENS_DEPLOYMENT_CACHE_ENABLED:${RELEASELENS_INVESTIGATION_CACHE_ENABLED:false}}
   kafka:
     enabled: ${RELEASELENS_KAFKA_ENABLED:false}
     deployments-topic: ${RELEASELENS_DEPLOYMENTS_TOPIC:releaselens.deployments.v1}
