@@ -1,6 +1,7 @@
 package dev.releaselens.pipeline;
 
 import java.util.UUID;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,8 +34,9 @@ class DeploymentListener {
     }
 
     @KafkaListener(topics = "${releaselens.pipeline.topic}", groupId = "${releaselens.pipeline.group}")
-    void onDeployment(String value) {
-        if (value == null) {
+    void onDeployment(ConsumerRecord<String, String> record) {
+        String value = record.value();
+        if (value == null || record.key() == null) {
             return;
         }
         UUID deploymentId;
@@ -55,16 +57,21 @@ class DeploymentListener {
             return;
         }
 
-        jdbc.sql("""
+        int inserted = jdbc.sql("""
                 WITH created AS (
-                    INSERT INTO pipeline_runs (deployment_id, baseline_deployment_id)
+                    INSERT INTO pipeline_runs (deployment_id, baseline_deployment_id, regression_rules,
+                                               kafka_partition, kafka_offset, consumed_at)
                     SELECT d.id, (
                         SELECT b.id FROM deployments b
                         WHERE b.project_id = d.project_id AND b.service_key = d.service_key
                           AND b.environment_key = d.environment_key AND b.deployed_at < d.deployed_at
                         ORDER BY b.deployed_at DESC, b.id DESC LIMIT 1
-                    )
-                    FROM deployments d WHERE d.id = :id
+                    ), rules.rules, :partition, :offset, now()
+                    FROM deployments d
+                    JOIN deployment_outbox o ON o.deployment_id = d.id
+                    LEFT JOIN project_regression_rules rules ON rules.project_id = d.project_id
+                    WHERE d.id = :id
+                      AND concat(d.project_id, '/', d.service_key, '/', d.environment_key) = :key
                     ON CONFLICT DO NOTHING
                     RETURNING deployment_id, baseline_deployment_id
                 )
@@ -79,8 +86,14 @@ class DeploymentListener {
                 CROSS JOIN (VALUES ('telemetry'), ('changes'), ('regression'), ('rca'), ('dependencies')) task(kind)
                 """)
                 .param("id", deploymentId)
+                .param("key", record.key())
+                .param("partition", record.partition())
+                .param("offset", record.offset())
                 .param("window", windowSeconds)
                 .param("delay", evidenceDelaySeconds)
                 .update();
+        if (inserted == 0) {
+            LOG.debug("Deployment event already processed or missing a matching outbox record and key");
+        }
     }
 }

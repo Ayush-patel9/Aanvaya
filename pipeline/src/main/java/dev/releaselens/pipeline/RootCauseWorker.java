@@ -23,20 +23,22 @@ class RootCauseWorker {
     private final TempoTraces tempo;
     private final ObjectMapper json;
     private final int slowSpanMillis;
+    private final XgboostRanker ranker;
 
-    RootCauseWorker(EvidenceJobs jobs, TempoTraces tempo, ObjectMapper json,
+    RootCauseWorker(EvidenceJobs jobs, TempoTraces tempo, ObjectMapper json, XgboostRanker ranker,
             @Value("${releaselens.pipeline.slow-span-millis}") int slowSpanMillis) {
         if (slowSpanMillis < 1) {
             throw new IllegalArgumentException("Slow span threshold must be positive");
         }
         this.jobs = jobs;
         this.json = json;
+        this.ranker = ranker;
         this.tempo = tempo;
         this.slowSpanMillis = slowSpanMillis;
     }
 
     record Candidate(String operation, String signal, int baselineTraceCount, int releaseTraceCount,
-            List<String> releaseTraceIds) {}
+            List<String> releaseTraceIds, Double modelScore) {}
 
     @Scheduled(fixedDelayString = "${releaselens.pipeline.poll-delay}")
     void process() {
@@ -63,10 +65,15 @@ class RootCauseWorker {
         if (flagged(signals.path("p95Latency").path("status").asString(""))) {
             compare(job, deployment, "SLOW_SPAN", "span:duration >= " + slowSpanMillis + "ms", candidates);
         }
-        candidates.sort(Comparator.comparingInt((Candidate c) -> c.releaseTraceCount() - c.baselineTraceCount())
-                .reversed().thenComparing(Candidate::operation).thenComparing(Candidate::signal));
+        var evidenceOrder = Comparator.comparingInt((Candidate c) -> c.releaseTraceCount() - c.baselineTraceCount())
+                .reversed().thenComparing(Candidate::operation).thenComparing(Candidate::signal);
+        candidates.sort(ranker.enabled()
+                ? Comparator.comparingDouble((Candidate c) -> c.modelScore()).reversed().thenComparing(evidenceOrder)
+                : evidenceOrder);
         return Map.of("status", candidates.isEmpty() ? "INSUFFICIENT_TRACE_EVIDENCE" : "HYPOTHESES_FOUND",
                 "candidates", candidates.stream().limit(10).toList(),
+                "rankingMethod", ranker.enabled() ? "XGBOOST" : "TRACE_COUNT_DELTA",
+                "modelVersion", ranker.version(),
                 "traceLimitPerWindowAndSignal", TRACE_LIMIT, "spanLimitPerTrace", SPANS_PER_TRACE,
                 "slowSpanMillis", slowSpanMillis);
     }
@@ -80,7 +87,8 @@ class RootCauseWorker {
             int baseline = before.getOrDefault(operation, Set.of()).size();
             if (traceIds.size() > baseline) {
                 candidates.add(new Candidate(operation, signal, baseline, traceIds.size(),
-                        traceIds.stream().limit(5).toList()));
+                        traceIds.stream().limit(5).toList(), ranker.enabled()
+                                ? ranker.score(baseline, traceIds.size(), "ERROR_SPAN".equals(signal)) : null));
             }
         });
     }

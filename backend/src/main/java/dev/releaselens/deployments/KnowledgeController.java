@@ -34,10 +34,16 @@ class KnowledgeController {
         if (limit < 1 || limit > 500) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Limit must be 1–500");
         var nodes = jdbc.sql("SELECT id,entity_type AS type,entity_key AS key,properties FROM knowledge_entities WHERE project_id=:p ORDER BY id LIMIT :n")
                 .param("p", projectId).param("n", limit).query().listOfRows();
+        if (nodes.isEmpty()) {
+            return Map.of("projectId", projectId, "nodes", nodes, "edges", List.of());
+        }
+        var nodeIds = nodes.stream().map(node -> node.get("id")).toList();
         var edges = jdbc.sql("""
                 SELECT source_id AS source, relation, target_id AS target, deployment_id AS "deploymentId"
-                FROM knowledge_relations WHERE project_id=:p ORDER BY deployment_id DESC LIMIT :n
-                """).param("p", projectId).param("n", limit * 3).query().listOfRows();
+                FROM knowledge_relations WHERE project_id = :p
+                  AND source_id IN (:nodeIds) AND target_id IN (:nodeIds)
+                ORDER BY deployment_id DESC, source_id, relation, target_id LIMIT :n
+                """).param("p", projectId).param("nodeIds", nodeIds).param("n", limit * 3).query().listOfRows();
         return Map.of("projectId", projectId, "nodes", nodes, "edges", edges);
     }
 }

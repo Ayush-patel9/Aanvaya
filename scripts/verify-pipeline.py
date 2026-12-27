@@ -151,6 +151,13 @@ def signed_rollout(setup, payload, expected=(204,), signed=True):
 
 
 def verify_regression(project_id, project_url, baseline):
+    rules_url = project_url + "/regression-rules"
+    assert request(rules_url, (200,), ADMIN)[1]["source"] == "WORKER_DEFAULTS"
+    rules = {"minimumRequests": 250, "errorRateIncrease": 0.08,
+             "latencyRelativeIncrease": 0.25, "latencyAbsoluteIncreaseSeconds": 0.05}
+    request(rules_url, (401,), body=rules, method="PUT")
+    request(rules_url, (400,), ADMIN, {**rules, "errorRateIncrease": 10}, "PUT")
+    assert request(rules_url, (200,), ADMIN, rules, "PUT")[1]["rules"] == rules
     _, setup = request(project_url + "/github-webhook", (200,), ADMIN, {
         "repositoryId": 123456, "serviceKey": "checkout",
     })
@@ -175,10 +182,18 @@ def verify_regression(project_id, project_url, baseline):
     assert len(deployments) == 2, deployments
     release = deployments[0]
     assert release["provider"] == "github-webhook" and release["version"] == version, release
+    report_url = f"{project_url}/deployments/{release['id']}/investigation"
+
+    def kafka_receipt():
+        _, state = request(report_url + "/advanced", (200,), ADMIN)
+        return state["processing"] if state["processing"]["consumedAt"] else None
+
+    receipt = wait_for("Kafka partition and offset", kafka_receipt, timeout=20)
+    assert receipt["kafkaPartition"] >= 0 and receipt["kafkaOffset"] >= 0
+    request(rules_url, (204,), ADMIN, method="DELETE")
     publish_histograms(project_id, version, seconds=42, error_percent=20)
     trace_id = publish_dependency_trace(project_id, deployed_at, version, error=True)
 
-    report_url = f"{project_url}/deployments/{release['id']}/investigation"
     report = wait_for("versioned regression and trace investigation", lambda: ready_report(report_url), timeout=120)
     assert report["baselineDeploymentId"] == baseline["id"], report
     assert report["baseline"]["version"] == baseline["version"] and report["release"]["version"] == version, report
@@ -189,6 +204,9 @@ def verify_regression(project_id, project_url, baseline):
     assert abs(before["serverErrorRate"] - 0.02) < 0.005, report
     assert abs(after["serverErrorRate"] - 0.20) < 0.005, report
     assert before["p95LatencySeconds"] > 0 and after["p95LatencySeconds"] > 0, report
+    assert report["regression"]["rulesSource"] == "PROJECT" and report["regression"]["rules"] == rules, report
+    request(report_url + "/brief", (503,), ADMIN, method="PUT")
+    request(report_url + "/github-issue", (503,), ADMIN, method="PUT")
     signal = report["regression"]["signals"]["serverErrorRate"]
     assert signal["status"] == "REGRESSION_DETECTED" and signal["zScore"] > signal["criticalZ"], report
     assert report["rootCauseAnalysis"]["status"] == "HYPOTHESES_FOUND", report
@@ -277,10 +295,23 @@ def main():
             request(search_url, (200,), ADMIN)[1], request(graph_url, (200,), ADMIN)[1])))
     assert knowledge[0] and knowledge[0][0]["deploymentId"] == deployment_id
     assert len(knowledge[1]["edges"]) >= 3
+    _, limited_graph = request(graph_url + "&limit=1", (200,), ADMIN)
+    assert len(limited_graph["nodes"]) == 1 and not limited_graph["edges"], limited_graph
     print("Kafka delivered one deployment through five evidence jobs. Tempo trace dependencies, regression, and the knowledge graph were persisted.", flush=True)
 
     release_report_url = verify_regression(project_id, project_url, deployment)
     verify_evaluation(project_url, release_report_url)
+    request(release_report_url + "/evaluation/1", (200,), ADMIN, {"verdict": "CONFIRMED"}, "PUT")
+    _, follow_up = request(intake, (201,), project["ingestionToken"], {
+        **release, "externalDeploymentId": "after-regression", "version": "v3",
+        "deployedAt": datetime.now(timezone.utc).isoformat(),
+    })
+    advanced_path = f"/deployments/{follow_up['id']}/investigation/advanced"
+    _, advanced = request(project_url + advanced_path, (200,), ADMIN)
+    assert len(advanced["historicalIncidents"]) == 1, advanced
+    assert advanced["historicalIncidents"][0]["operation"] == "reserve", advanced
+    request(f"{API}/api/v1/projects/{uuid4()}" + advanced_path, (404,), ADMIN)
+    print("Kafka receipts, project rule snapshots, and confirmed incident retrieval passed.", flush=True)
 
     key = f"releaselens:investigation:v1:{project_id}:{deployment_id}"
     ttl = subprocess.check_output(COMPOSE + ["exec", "-T", "redis", "redis-cli", "TTL", key], text=True, timeout=15)

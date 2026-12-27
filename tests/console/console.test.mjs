@@ -96,3 +96,22 @@ test('review requests use PUT with a JSON body', async () => {
     globalThis.fetch = original;
   }
 });
+
+test('advanced investigation links reviewed history and escapes model output', () => {
+  const state = workspace();
+  state.report = {
+    status: 'COMPLETE',
+    regression: { status: 'REGRESSION_DETECTED' },
+    rootCauseAnalysis: { rankingMethod: 'XGBOOST', modelVersion: 'reviewed-v1' },
+  };
+  state.advanced = {
+    historicalIncidents: [{ deploymentId: 'older', version: 'v1', operation: 'reserve' }],
+    brief: { model: 'local-model', text: '<img src=x>' },
+    issue: { status: 'CREATED', number: 42, url: 'https://github.com/owner/project/issues/42' },
+  };
+  const html = investigations(state, state.deployments[0]);
+  assert.match(html, /#\/investigations\/older/);
+  assert.match(html, /XGBoost model reviewed-v1/);
+  assert.match(html, /&lt;img src=x&gt;/);
+  assert.match(html, /github\.com\/owner\/project\/issues\/42/);
+});

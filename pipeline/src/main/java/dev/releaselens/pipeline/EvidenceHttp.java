@@ -1,11 +1,17 @@
 package dev.releaselens.pipeline;
 
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -13,6 +19,9 @@ import tools.jackson.databind.ObjectMapper;
 
 @Component
 class EvidenceHttp {
+    private static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
+    private static final int REQUEST_TIMEOUT_SECONDS = 5;
+
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private final ObjectMapper json;
 
@@ -21,26 +30,71 @@ class EvidenceHttp {
     }
 
     JsonNode get(URI uri, String token) {
-        var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(5))
+        var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(REQUEST_TIMEOUT_SECONDS))
                 .header("Accept", "application/json")
                 .header("User-Agent", "ReleaseLens");
         if (!token.isBlank()) {
             request.header("Authorization", "Bearer " + token);
         }
+        var pending = client.sendAsync(request.GET().build(), info -> info.statusCode() == 200
+                ? new BoundedBody() : HttpResponse.BodySubscribers.replacing(new byte[0]));
         try {
-            var response = client.send(request.GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+            var response = pending.get(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             if (response.statusCode() != 200) {
                 throw new Unavailable("Upstream HTTP " + response.statusCode());
             }
-            if (response.body().length > 4 * 1024 * 1024) {
-                throw new Unavailable("Upstream response exceeded 4 MiB");
+            var body = json.readTree(response.body());
+            if (body == null || !body.isObject()) {
+                throw new Unavailable("Upstream returned no JSON object");
             }
-            return json.readTree(response.body());
+            return body;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Evidence request interrupted", interrupted);
-        } catch (IOException | JacksonException failure) {
-            throw new Unavailable("Upstream request failed or returned invalid JSON");
+        } catch (ExecutionException failure) {
+            if (failure.getCause() instanceof Unavailable unavailable) throw unavailable;
+            throw new Unavailable("Upstream request failed");
+        } catch (TimeoutException timeout) {
+            throw new Unavailable("Upstream request timed out");
+        } catch (JacksonException failure) {
+            throw new Unavailable("Upstream returned invalid JSON");
+        } finally {
+            if (!pending.isDone()) pending.cancel(true);
+        }
+    }
+
+    private static final class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
+        private final HttpResponse.BodySubscriber<byte[]> body = HttpResponse.BodySubscribers.ofByteArray();
+        private Flow.Subscription subscription;
+        private long bytes;
+
+        public CompletionStage<byte[]> getBody() {
+            return body.getBody();
+        }
+
+        public void onSubscribe(Flow.Subscription subscription) {
+            this.subscription = subscription;
+            body.onSubscribe(subscription);
+        }
+
+        public void onNext(List<ByteBuffer> chunk) {
+            for (ByteBuffer buffer : chunk) {
+                bytes += buffer.remaining();
+                if (bytes > MAX_BODY_BYTES) {
+                    body.onError(new Unavailable("Upstream response exceeded 4 MiB"));
+                    subscription.cancel();
+                    return;
+                }
+            }
+            body.onNext(chunk);
+        }
+
+        public void onError(Throwable error) {
+            body.onError(error);
+        }
+
+        public void onComplete() {
+            body.onComplete();
         }
     }
 

@@ -114,9 +114,31 @@ const reviewForm = (rank, review) => `<form class="review-form" data-review="${r
   </select><input class="field" name="note" maxlength="2000" placeholder="Optional note…" aria-label="Review note" value="${escape(review?.note)}">
   <button type="submit" class="btn">Save review</button></form>`;
 
+function advancedEvidence(state) {
+  const advanced = state.advanced;
+  if (!advanced) return '';
+  const issue = advanced.issue;
+  return `<section class="evidence">
+    <h3>Similar past incidents</h3>
+    ${advanced.historicalIncidents.length ? `<ul class="files">${advanced.historicalIncidents.map(incident =>
+      `<li><a class="row-link" href="${route('investigations', incident.deploymentId)}">${escape(incident.version)}</a>
+      · ${escape(incident.operation)} · ${escape(date(incident.deployedAt))}</li>`).join('')}</ul>`
+      : '<p class="muted">No earlier confirmed incidents for this service and environment.</p>'}
+  </section>
+  ${advanced.brief || advanced.llmEnabled ? `<section class="evidence"><h3>AI investigation brief</h3>
+    ${advanced.brief ? `<p class="brief-text">${escape(advanced.brief.text)}</p><small>${escape(advanced.brief.model)}</small>`
+      : button('Generate brief', 'pulse', 'generate-brief')}</section>` : ''}
+  ${issue || (advanced.issuesEnabled && state.report.regression?.status === 'REGRESSION_DETECTED')
+    ? `<section class="evidence"><h3>GitHub issue</h3>
+      ${issue?.status === 'CREATED' && issue.url?.startsWith('https://github.com/')
+        ? `<a class="btn" href="${escape(issue.url)}" target="_blank" rel="noopener noreferrer">View issue #${escape(issue.number)}</a>`
+        : issue ? '<p class="muted">Check GitHub for an existing issue before filing another.</p>'
+          : button('Create GitHub issue', 'external', 'create-issue')}</section>` : ''}`;
+}
+
 function investigationDetail(state, selected) {
-  if (!selected) return empty('Select a deployment', 'Investigation evidence will appear here.');
   if (state.detailError) return `<div class="panel-body"><div class="notice">${escape(state.detailError)}</div>${button('Retry', 'refresh', 'reload-detail')}</div>`;
+  if (!selected) return empty('Select a deployment', 'Investigation evidence will appear here.');
   if (!state.report) return empty('Loading evidence…');
   const { report } = state;
   if (report.status === 'PENDING') return `<div class="panel-body">${empty('Analysis in progress', 'Telemetry and trace evidence are collected after the observation window.')}${button('Check again', 'refresh', 'reload-detail')}</div>`;
@@ -141,6 +163,8 @@ function investigationDetail(state, selected) {
         ${latencySignal?.method === 'P95_THRESHOLD' ? `<p class="muted">p95 threshold ${badge(latencySignal.status)}</p>` : ''}
       </section>
       <section class="evidence"><div class="inline"><h3>Ranked hypotheses</h3>${badge(report.rootCauseAnalysis?.status)}</div>
+        ${report.rootCauseAnalysis?.rankingMethod === 'XGBOOST'
+          ? `<small>XGBoost model ${escape(report.rootCauseAnalysis.modelVersion)}</small>` : ''}
         ${candidates.length ? candidates.map((candidate, index) => `<div class="evidence">
           <h3>${index + 1}. ${escape(candidate.operation)}</h3>
           <small>${num(candidate.releaseTraceCount)} matching release traces · ${num(candidate.baselineTraceCount)} in baseline · ${escape(candidate.signal?.replaceAll('_', ' ').toLowerCase())}</small>
@@ -149,6 +173,7 @@ function investigationDetail(state, selected) {
       <section class="evidence"><div class="inline"><h3>Changed files</h3>
         ${comparison?.startsWith('https://github.com/') ? `<a class="btn ghost" href="${escape(comparison)}" target="_blank" rel="noopener noreferrer">Compare commits ${icon('external', 13)}</a>` : badge(report.changes?.status)}</div>
         ${report.changes?.files?.length ? `<ul class="files mono">${report.changes.files.map(f => `<li>${escape(f.path)}</li>`).join('')}</ul>` : '<p class="muted">No changed files in the report.</p>'}</section>
+      ${advancedEvidence(state)}
       <a class="btn" href="${route('dependencies', selected.id)}">${icon('graph', 15)} View dependencies</a>
     </div>`;
 }
@@ -168,7 +193,9 @@ export function investigations(state, selected) {
 
 export function dependencies(state, selected) {
   const graph = state.report?.dependencyGraph;
-  const select = `<select id="graph-release" aria-label="Release">${state.deployments.length ? state.deployments.map(d =>
+  const releases = selected && !state.deployments.some(d => d.id === selected.id)
+    ? [selected, ...state.deployments] : state.deployments;
+  const select = `<select id="graph-release" aria-label="Release">${releases.length ? releases.map(d =>
     `<option value="${escape(d.id)}" ${d.id === selected?.id ? 'selected' : ''}>${escape(d.serviceKey)} · ${escape(d.version)}</option>`).join('') : '<option>No deployments</option>'}</select>`;
   return `${heading('Trace topology', 'Dependencies', 'Inspect service calls observed during a deployment window.', select)}
     ${state.detailError ? `<div class="notice">${escape(state.detailError)} ${button('Retry', 'refresh', 'reload-detail')}</div>` : ''}

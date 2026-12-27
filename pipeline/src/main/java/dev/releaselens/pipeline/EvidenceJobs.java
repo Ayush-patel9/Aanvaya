@@ -23,7 +23,7 @@ class EvidenceJobs {
 
     record Job(UUID deploymentId, UUID projectId, String repository, String serviceKey, String environmentKey, String version,
             String commitSha, OffsetDateTime deployedAt, String baselineVersion, String baselineCommitSha,
-            int windowSeconds, int attempts, String telemetryResult, String regressionResult) {}
+            int windowSeconds, int attempts, String telemetryResult, String regressionResult, String regressionRules) {}
 
     void process(String kind, Function<Job, Map<String, Object>> collect) {
         for (int index = 0; index < 10; index++) {
@@ -38,7 +38,7 @@ class EvidenceJobs {
                 SELECT d.id AS deployment_id, d.project_id, p.repository, d.service_key, d.environment_key, d.version,
                        d.commit_sha, d.deployed_at, b.version AS baseline_version,
                        b.commit_sha AS baseline_commit_sha, e.window_seconds, e.attempts,
-                       telemetry.result::text AS telemetry_result, regression.result::text AS regression_result
+                       telemetry.result::text AS telemetry_result, regression.result::text AS regression_result, r.regression_rules::text AS regression_rules
                 FROM pipeline_evidence e
                 JOIN pipeline_runs r ON r.deployment_id = e.deployment_id
                 JOIN deployments d ON d.id = e.deployment_id

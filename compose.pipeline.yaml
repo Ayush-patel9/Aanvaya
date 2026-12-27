@@ -92,6 +92,7 @@ services:
       <<: *worker-environment
       RELEASELENS_PIPELINE_ROLE: rca
       RELEASELENS_TEMPO_URL: http://tempo:3200
+      RELEASELENS_RCA_MODEL: ${RELEASELENS_RCA_MODEL:-}
       RELEASELENS_RCA_SLOW_SPAN_MILLIS: ${RELEASELENS_RCA_SLOW_SPAN_MILLIS:-500}
 
   dependency-worker:

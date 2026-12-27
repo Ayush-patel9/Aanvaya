@@ -11,7 +11,7 @@ const state = {
   projects: [sampleProject], project: sampleProject, deployments: sampleDeployments,
   summaries: new Map(sampleSummaries.map(s => [s.deploymentId, s])), evaluation: null,
   api: null, days: 7, service: '', environment: '', filter: '', queue: 'all',
-  report: null, reviews: [], detailError: '', workspaceError: '', node: null, menu: false,
+  report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '', workspaceError: '', node: null, menu: false,
 };
 let workspaceRequest;
 let detailRequest;
@@ -25,10 +25,13 @@ function locationRoute() {
 }
 
 function selectedDeployment(page = locationRoute()) {
-  return state.deployments.find(d => encodeURIComponent(d.id) === page.id)
-    ?? (page.view === 'investigations' && state.queue === 'regressions'
-      ? state.deployments.find(d => state.summaries.get(d.id)?.regressionStatus === 'REGRESSION_DETECTED')
-      : state.deployments[0]);
+  const listed = state.deployments.find(d => encodeURIComponent(d.id) === page.id);
+  if (page.id && state.api) {
+    return listed ?? (state.historicalRelease?.id === page.id ? state.historicalRelease : undefined);
+  }
+  return listed ?? (page.view === 'investigations' && state.queue === 'regressions'
+    ? state.deployments.find(d => state.summaries.get(d.id)?.regressionStatus === 'REGRESSION_DETECTED')
+    : state.deployments[0]);
 }
 
 function toast(message) {
@@ -92,11 +95,12 @@ async function loadDetail(force = false) {
   const page = locationRoute();
   const selected = selectedDeployment(page);
   const show = ['investigations', 'dependencies'].includes(page.view);
-  const key = show && selected ? selected.id : '';
+  const linkedId = state.api && /^[0-9a-f-]{36}$/i.test(page.id ?? '') ? page.id : '';
+  const key = show ? selected?.id ?? linkedId : '';
   if (!force && key === detailKey) return;
   detailKey = key;
   detailRequest?.abort();
-  Object.assign(state, { report: null, reviews: [], detailError: '', node: null });
+  Object.assign(state, { report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '', node: null });
   if (!key) return;
   if (!state.api) {
     state.report = sampleReport(selected);
@@ -107,10 +111,19 @@ async function loadDetail(force = false) {
   detailRequest = pending;
   try {
     const projectId = state.project.id;
-    const report = await state.api.report(projectId, key, pending.signal);
+    const [report, historical] = await Promise.all([
+      state.api.report(projectId, key, pending.signal),
+      state.deployments.some(deployment => deployment.id === key)
+        ? null : state.api.deployment(projectId, key, pending.signal),
+    ]);
     const reviews = report.rootCauseAnalysis?.candidates?.length
       ? await state.api.reviews(projectId, key, pending.signal) : [];
-    if (!pending.signal.aborted) Object.assign(state, { report, reviews });
+    if (!pending.signal.aborted) {
+      Object.assign(state, { report, reviews, historicalRelease: historical?.deployment ?? null });
+      render();
+      const advanced = await state.api.advanced(projectId, key, pending.signal).catch(() => null);
+      if (!pending.signal.aborted) state.advanced = advanced;
+    }
   } catch (error) {
     if (!pending.signal.aborted) state.detailError = error.message;
   }
@@ -123,7 +136,7 @@ function loadSample() {
   detailKey = '';
   Object.assign(state, { api: null, project: sampleProject, projects: [sampleProject], deployments: sampleDeployments,
     summaries: new Map(sampleSummaries.map(s => [s.deploymentId, s])), evaluation: sampleEvaluation(),
-    report: null, reviews: [], workspaceError: '', detailError: '', filter: '', service: '', environment: '' });
+    report: null, reviews: [], advanced: null, historicalRelease: null, workspaceError: '', detailError: '', filter: '', service: '', environment: '' });
   location.hash = route('overview');
   render();
 }
@@ -138,7 +151,7 @@ async function loadWorkspace(project, api = state.api, projects = state.projects
   detailKey = '';
   Object.assign(state, { api, project, projects, deployments: result.deployments,
     summaries: new Map(result.summaries.map(s => [s.deploymentId, s])), evaluation: result.evaluation,
-    report: null, reviews: [], detailError: '', workspaceError: '' });
+    report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '', workspaceError: '' });
   if (dialog.open) dialog.close();
   loadDetail();
   render();
@@ -176,7 +189,33 @@ function searchDialog() {
   openDialog('Search workspace', `<input id="quick-search" class="field" type="search" aria-label="Search pages and deployments" placeholder="Find a page or release…" autofocus>
     <div class="search-results" id="search-results">${searchResults()}</div>`);
 }
+async function updateInvestigation(button, action) {
+  const { api, project, advanced } = state;
+  const deployment = detailKey;
+  if (!api || !advanced || !deployment) return;
+  if (action === 'createIssue' && !window.confirm(
+    `Create an issue in ${advanced.repository} with the service, release, environment, and deployment ID?`
+  )) return;
+  button.disabled = true;
+  try {
+    const result = await api[action](project.id, deployment);
+    if (api === state.api && project === state.project && deployment === detailKey && state.advanced) {
+      state.advanced[action === 'generateBrief' ? 'brief' : 'issue'] = result;
+      render();
+    }
+  } catch (error) {
+    toast(error.message);
+    if (action === 'createIssue' && api === state.api && project === state.project && deployment === detailKey) {
+      await loadDetail(true);
+    }
+  } finally {
+    button.disabled = false;
+  }
+}
+
 const actions = {
+  'generate-brief': button => updateInvestigation(button, 'generateBrief'),
+  'create-issue': button => updateInvestigation(button, 'createIssue'),
   connect: connectionDialog, workspace: workspaceDialog, search: searchDialog,
   dismiss: () => dialog.close(), disconnect: () => { dialog.close(); loadSample(); },
   menu: () => { state.menu = !state.menu; render(); app.querySelector('.mobile-menu')?.focus(); },

@@ -40,3 +40,4 @@ releaselens:
     latency-absolute-increase-seconds: ${RELEASELENS_REGRESSION_LATENCY_ABSOLUTE_INCREASE_SECONDS:0.05}
     tempo-url: ${RELEASELENS_TEMPO_URL:http://127.0.0.1:3200}
     slow-span-millis: ${RELEASELENS_RCA_SLOW_SPAN_MILLIS:500}
+    rca-model: ${RELEASELENS_RCA_MODEL:}

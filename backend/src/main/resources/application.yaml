@@ -69,3 +69,6 @@ releaselens:
     enabled: ${RELEASELENS_KAFKA_ENABLED:false}
     deployments-topic: ${RELEASELENS_DEPLOYMENTS_TOPIC:releaselens.deployments.v1}
     poll-delay: 5s
+  github-issues-token: ${RELEASELENS_GITHUB_ISSUES_TOKEN:}
+  ollama-url: ${RELEASELENS_OLLAMA_URL:}
+  ollama-model: ${RELEASELENS_OLLAMA_MODEL:}

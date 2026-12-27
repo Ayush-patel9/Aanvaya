@@ -118,3 +118,72 @@ The investigation's `dependencyGraph` shows directed service calls observed in u
 To review a ranked RCA candidate, send `PUT /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation/evaluation/{rank}` with the administrator bearer token. The rank starts at 1 and refers to the candidate's position in `rootCauseAnalysis.candidates`. The JSON body accepts a `verdict` of `CONFIRMED`, `REJECTED`, or `UNSURE` and an optional `note`. Sending a second verdict at the same rank updates that review. Read the reviews with `GET` on the same URL without `/{rank}`.
 
 `GET /api/v1/projects/{projectId}/evaluation` reports review coverage and first-ranked candidate confirmation. The confirmation rate divides confirmed first-ranked candidates by first-ranked candidates with a confirmed or rejected verdict. Rates with zero denominators are returned as null.
+
+## Advanced investigations
+
+Kafka keeps deployment intake separate from evidence collection. A consumed event records its topic partition, offset, time, and the project's active regression rules on the same run that creates evidence jobs. Replayed events reuse that run. Read the Kafka receipt and outbox publication time through the investigation's `/advanced` endpoint.
+
+### Project regression rules
+
+Use the administrator bearer token with `GET`, `PUT`, or `DELETE /api/v1/projects/{projectId}/regression-rules`. PUT replaces all four thresholds. DELETE restores the worker defaults. Changes apply as Kafka consumes subsequent deployments. Reports retain the thresholds used for that run.
+
+```json
+{
+  "minimumRequests": 250,
+  "errorRateIncrease": 0.03,
+  "latencyRelativeIncrease": 0.25,
+  "latencyAbsoluteIncreaseSeconds": 0.05
+}
+```
+
+### Historical incidents and LLM briefs
+
+Append `/advanced` to the investigation URL to retrieve up to five earlier deployments with a confirmed RCA candidate for the same project, service, and environment. The Investigations console links directly to each older report.
+
+Set `RELEASELENS_OLLAMA_URL` to an Ollama server reachable by the API and `RELEASELENS_OLLAMA_MODEL` to an installed chat model. Use a local or otherwise trusted deployment if the evidence is sensitive. The console's **Generate brief** action calls `PUT .../investigation/brief`. It sends telemetry, regression decisions, trace hypotheses, and the returned historical incidents to Ollama. It saves the first completed brief, its model name, and historical deployment IDs. The model has no tools and its text is displayed as a draft for review. [Ollama chat API](https://docs.ollama.com/api/chat)
+
+### XGBoost RCA ranking
+
+By default ReleaseLens ranks trace hypotheses by the change in sampled trace counts. A trained XGBoost artifact can rerank those candidates. It uses baseline and release sample counts, their difference, and the signal type. The report records the scoring method, model version, and candidate scores.
+
+Export confirmed and rejected reviews using the database owner or an approved read-only account. Keep the export local to the installation.
+
+```sh
+mkdir -p .local/rca
+psql "$RELEASELENS_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f scripts/rca/reviews.sql > .local/rca/reviews.csv
+python -m pip install -r scripts/rca/requirements.txt
+python scripts/rca/train.py .local/rca/reviews.csv .local/rca/rca-model.json --version reviews-v1
+```
+
+Training requires reviews from at least ten deployments. The newest deployments form a separate holdout. Both splits need confirmed and rejected examples. Review the holdout log loss and validate ranking quality on your incidents before activating the model. Mount the generated artifact read-only into the `rca-worker` with an override like the one below. Include the override after the pipeline Compose file when you start the stack. Recreate the worker after replacing the artifact. [XGBoost Python API](https://xgboost.readthedocs.io/en/stable/python/python_api.html)
+
+```yaml
+services:
+  rca-worker:
+    environment:
+      RELEASELENS_RCA_MODEL: /models/rca-model.json
+    volumes:
+      - ./.local/rca/rca-model.json:/models/rca-model.json:ro
+```
+
+### GitHub issue creation
+
+Set `RELEASELENS_GITHUB_ISSUES_TOKEN` to a token with Issues write permission on the registered repository. For a detected regression, the console asks for confirmation before calling `PUT .../investigation/github-issue`. The request sends the service, release, environment, and deployment ID to GitHub and links the created issue to the investigation. Repeated requests return the stored status or issue. If GitHub's response is uncertain, check the repository for the deployment ID before filing another issue. [GitHub issue creation API](https://docs.github.com/en/rest/issues/issues#create-an-issue)
+
+## Security controls
+
+The deployment consumer checks the Kafka routing key against the persisted deployment and requires an outbox record before creating evidence jobs. Evidence HTTP requests enforce a 4 MiB response limit during download and a five-second deadline. Knowledge graph responses include edges only when both endpoints are included in the returned nodes.
+
+The Java tests cover bounded HTTP responses. The pipeline smoke check verifies normal Kafka processing and graph limits against a disposable stack. Security review covered application source and local integration checks. Production access controls and live integrations require deployment-specific verification.
+
+## Developer tooling
+
+The optional Codex skills used during development include writing plans, systematic debugging, verification before completion, frontend design, and security audit. Context Mode can reduce tool output retained in an agent session. These tools are installed per developer and are not required to run ReleaseLens.
+
+Run the project checks from the repository root.
+
+```sh
+mvn -B -ntp verify
+node --test tests/console/*.test.mjs
+bash scripts/pipeline-smoke.sh
+```

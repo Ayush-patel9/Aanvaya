@@ -94,6 +94,8 @@ Use `Authorization: Bearer <token>` and send JSON for requests with a body. The 
 | `GET /api/v1/projects/{projectId}/deployments` | Admin | Lists deployments by rollout time, latest first, with optional `serviceKey` and `environmentKey` filters |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}` | Admin | Returns `deployment` and `previousDeploymentId` within the same target |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation` | Admin | Returns investigation evidence or its processing status |
+| `GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation/advanced` | Admin | Returns the Kafka receipt, confirmed historical incidents, and any saved brief or issue |
+| `GET / PUT / DELETE /api/v1/projects/{projectId}/regression-rules` | Admin | Reads, replaces, or resets project regression thresholds |
 
 List endpoints accept `limit` from 1 to 100 and a nonnegative `offset`. Defaults are 50 and 0. Key fields accept lowercase letters, digits, and hyphens separating segments. A repository uses GitHub's `owner/name` format.
 
@@ -131,4 +133,4 @@ hi everyone
 
 Open [localhost:8080](http://localhost:8080) after starting the API, or use the configured `RELEASELENS_PORT`. Select **Connect API** and enter the same administrator token used for the project endpoints. The console serves its assets and calls the API on the same origin. It keeps the token in memory until disconnect or reload.
 
-The console opens in a labeled sample workspace for preview. Connecting replaces sample data with the selected project's deployments, investigation evidence, trace dependencies, and evaluation totals. Use `⌘ K` or `Ctrl K` to find a screen or release. The [pipeline guide](docs/PIPELINE.md) covers the data collected by each worker.
+The console opens in a labeled sample workspace for preview. Connecting replaces sample data with the selected project's deployments, investigation evidence, trace dependencies, and evaluation totals. Use `⌘ K` or `Ctrl K` to find a screen or release. The [pipeline guide](docs/PIPELINE.md) covers the data collected by each worker and how to configure advanced investigations.

@@ -16,6 +16,7 @@ export function client(token) {
     }
     return res.json();
   }
+  const investigation = (project, id) => `/projects/${project}/deployments/${id}/investigation`;
   return {
     projects: signal => request('/projects?limit=100', { signal }),
     workspace: async (project, signal) => {
@@ -27,7 +28,11 @@ export function client(token) {
       ]);
       return { deployments, summaries, evaluation };
     },
+    deployment: (project, id, signal) => request(`/projects/${project}/deployments/${encodeURIComponent(id)}`, { signal }),
     report: (project, id, signal) => request(`/projects/${project}/deployments/${id}/investigation`, { signal }),
+    advanced: (project, id, signal) => request(investigation(project, id) + '/advanced', { signal }),
+    generateBrief: (project, id) => request(investigation(project, id) + '/brief', { method: 'PUT' }),
+    createIssue: (project, id) => request(investigation(project, id) + '/github-issue', { method: 'PUT' }),
     reviews: (project, id, signal) => request(`/projects/${project}/deployments/${id}/investigation/evaluation`, { signal }),
     review: (project, id, rank, body) => request(`/projects/${project}/deployments/${id}/investigation/evaluation/${rank}`, {
       method: 'PUT', body,
