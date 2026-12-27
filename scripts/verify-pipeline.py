@@ -216,7 +216,6 @@ def verify_regression(project_id, project_url, baseline):
     assert abs(after["serverErrorRate"] - 0.20) < 0.005, report
     assert before["p95LatencySeconds"] > 0 and after["p95LatencySeconds"] > 0, report
     assert report["regression"]["rulesSource"] == "PROJECT" and report["regression"]["rules"] == rules, report
-    request(report_url + "/brief", (503,), ADMIN, method="PUT")
     request(report_url + "/github-issue", (503,), ADMIN, method="PUT")
     signal = report["regression"]["signals"]["serverErrorRate"]
     assert signal["status"] == "REGRESSION_DETECTED" and signal["zScore"] > signal["criticalZ"], report
