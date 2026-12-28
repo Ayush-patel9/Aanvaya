@@ -47,6 +47,16 @@ Spring Security enforces route-level rules in `ApiSecurity.java` alongside `@Ena
 | Manage own API keys (`/api/v1/api-keys/**`) | All keys | Own keys (`<= OPERATOR`) | Own keys (`VIEWER`) | No |
 | Scrape Prometheus metrics (`/actuator/prometheus`) | No | No | No | Yes |
 
+### Project-Scoped Access (`V15__project_access_memberships.sql`)
+
+Non-`ADMIN` users are isolated per project via `project_memberships` and enforced by `ProjectAccessFilter` on `/api/v1/projects/{projectId}/**` and `/api/v1/knowledge/**?projectId=...`:
+
+- **`PROJECT_VIEWER`**: Read deployments, investigations, evaluations, dependencies, knowledge, and rollback history.
+- **`PROJECT_OPERATOR`**: All viewer reads plus outbox backfill, briefs, GitHub issues, evaluation reviews, and rollback evaluation/policies.
+- **`PROJECT_ADMIN`**: All operator actions plus integration settings (GitHub webhooks, regression rules, ingestion token rotation, service/environment registration, and project membership management via `/api/v1/projects/{projectId}/members`).
+
+Global `ADMIN` users retain cross-project access. `GET /api/v1/projects` automatically filters results to assigned projects for non-`ADMIN` users.
+
 ## 4. SQL Injection Protection
 
 - Every database query in the API and pipeline workers uses Spring `JdbcClient` with bound named parameters (`:param`) — no string concatenation into SQL.

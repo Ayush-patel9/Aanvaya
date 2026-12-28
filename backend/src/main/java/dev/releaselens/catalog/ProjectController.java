@@ -7,6 +7,8 @@ import java.net.URI;
 import java.util.List;
 import java.util.UUID;
 import dev.releaselens.PageResponse;
+import dev.releaselens.access.AuthenticatedPrincipal;
+import dev.releaselens.access.Role;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -16,6 +18,7 @@ import jakarta.validation.constraints.Size;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -51,8 +54,12 @@ class ProjectController {
 
     @GetMapping
     ResponseEntity<List<ProjectCatalog.Project>> list(@RequestParam(defaultValue = "50") @Min(1) @Max(100) int limit,
-            @RequestParam(defaultValue = "0") @Min(0) int offset) {
-        return PageResponse.of(catalog.list(limit + 1, offset), limit);
+            @RequestParam(defaultValue = "0") @Min(0) int offset,
+            @AuthenticationPrincipal AuthenticatedPrincipal principal) {
+        if (principal == null || principal.role() == Role.ADMIN) {
+            return PageResponse.of(catalog.list(limit + 1, offset), limit);
+        }
+        return PageResponse.of(catalog.listForUser(principal.userId(), limit + 1, offset), limit);
     }
 
     @GetMapping("/{projectId}")

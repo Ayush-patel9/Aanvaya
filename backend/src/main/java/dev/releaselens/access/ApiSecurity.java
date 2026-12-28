@@ -53,7 +53,8 @@ class ApiSecurity {
             RateLimitFilter rateLimitFilter,
             IdempotencyFilter idempotencyFilter,
             InstanceHeaderFilter instanceHeaderFilter,
-            RequestLoggingFilter requestLoggingFilter) throws Exception {
+            RequestLoggingFilter requestLoggingFilter,
+            ProjectAccessFilter projectAccessFilter) throws Exception {
         byte[] adminDigest = adminToken.isBlank() ? null : BearerTokens.digest(adminToken);
         byte[] metricsDigest = metricsToken.isBlank() ? null : BearerTokens.digest(metricsToken);
         if (!adminToken.isBlank() && adminToken.equals(metricsToken)) {
@@ -133,11 +134,11 @@ class ApiSecurity {
                         .requestMatchers("/api/v1/auth/me", "/api/v1/auth/logout", "/api/v1/auth/password").authenticated()
                         .requestMatchers("/api/v1/users/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/api-keys", "/api/v1/api-keys/**").hasAnyRole("ADMIN", "OPERATOR", "VIEWER")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/projects").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST,
-                                "/api/v1/projects",
                                 "/api/v1/projects/{projectId}/ingestion-token",
                                 "/api/v1/projects/{projectId}/services",
-                                "/api/v1/projects/{projectId}/environments").hasRole("ADMIN")
+                                "/api/v1/projects/{projectId}/environments").hasAnyRole("ADMIN", "OPERATOR")
                         .requestMatchers(HttpMethod.GET, "/api/v1/**").hasAnyRole("ADMIN", "OPERATOR", "VIEWER")
                         .requestMatchers(HttpMethod.POST, "/api/v1/**").hasAnyRole("ADMIN", "OPERATOR")
                         .requestMatchers(HttpMethod.PUT, "/api/v1/**").hasAnyRole("ADMIN", "OPERATOR")
@@ -147,7 +148,8 @@ class ApiSecurity {
                 .addFilterBefore(requestLoggingFilter, AnonymousAuthenticationFilter.class)
                 .addFilterBefore(instanceHeaderFilter, AnonymousAuthenticationFilter.class)
                 .addFilterBefore(authenticationFilter, AnonymousAuthenticationFilter.class)
-                .addFilterAfter(rateLimitFilter, authenticationFilter.getClass())
+                .addFilterAfter(projectAccessFilter, authenticationFilter.getClass())
+                .addFilterAfter(rateLimitFilter, ProjectAccessFilter.class)
                 .addFilterAfter(idempotencyFilter, RateLimitFilter.class)
                 .build();
     }

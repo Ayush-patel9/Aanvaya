@@ -273,6 +273,16 @@ class SecurityFeaturesTest {
                 dev.releaselens.reliability.LatencyMetrics latencyMetrics) {
             return new dev.releaselens.reliability.RequestLoggingFilter(latencyMetrics, "api-test-1", 10_000L);
         }
+
+        @Bean
+        ProjectAccessService projectAccessService() {
+            return mock(ProjectAccessService.class);
+        }
+
+        @Bean
+        ProjectAccessFilter projectAccessFilter(ProjectAccessService projectAccessService) {
+            return new ProjectAccessFilter(projectAccessService);
+        }
     }
 
     @Test
