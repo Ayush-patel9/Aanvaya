@@ -2,7 +2,7 @@ import { client } from './api.js';
 import { icon } from './icons.js';
 import { debouncedSearch } from './search.js';
 import { activityChart, dependencyGraph } from './graphics.js';
-import { pages, escape, route, overview, deployments, deploymentResults, investigations, dependencies, graphCalls, evaluation } from './views.js';
+import { pages, escape, route, overview, deployments, deploymentResults, investigations, dependencies, graphCalls, evaluation, skeleton } from './views.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -19,6 +19,8 @@ let workspaceRequest;
 let detailRequest;
 let detailKey = '';
 let toastTimer;
+let restoringSession = true;
+const pendingReviews = new Map();
 
 function locationRoute() {
   const [, view, id] = location.hash.split('/');
@@ -96,6 +98,14 @@ function welcome() {
 }
 
 function render() {
+  if (restoringSession && !state.api) {
+    if (!app.firstElementChild) app.innerHTML = `<main class="welcome" id="main">
+      <div class="welcome-shell session-shell"><section class="welcome-form">
+        ${brand()}${skeleton('Checking your session', 'detail')}
+      </section><div class="welcome-flow" aria-hidden="true"></div></div>
+    </main>`;
+    return;
+  }
   if (!state.api) {
     document.title = 'Aanvaya';
     if (!app.querySelector('.welcome')) app.innerHTML = welcome();
@@ -110,7 +120,11 @@ function render() {
   const label = project?.name ?? 'No project selected';
   document.title = `${current} | Aanvaya`;
   const views = { overview, deployments, investigations, dependencies, evaluation };
-  const content = project ? views[page.view](state, selected)
+  const pending = [...pendingReviews.values()].filter(save => save.api === state.api && save.deployment === selected?.id);
+  const viewState = pending.length ? { ...state, pendingReviewRanks: new Set(pending.map(save => save.draft.candidateRank)),
+    reviews: [...pending.map(save => save.draft), ...state.reviews.filter(review =>
+      !pending.some(save => save.draft.candidateRank === review.candidateRank))] } : state;
+  const content = project ? views[page.view](viewState, selected)
     : `<div class="heading"><div><h1>No projects yet</h1><p>Register a project and its deployment targets to start monitoring releases.</p></div></div>
       <a class="btn" href="https://github.com/Ayush-patel9/Aanvaya/blob/main/README.md#api">Project setup ${icon('external', 14)}</a>`;
 
@@ -153,7 +167,8 @@ async function loadDetail(force = false) {
   detailKey = key;
   detailRequest?.abort();
   Object.assign(state, { report: null, reviews: [], advanced: null, historicalRelease: null, currentBaselineId: undefined, detailError: '', node: null });
-  if (!key || !state.api || !state.project) return;
+  state.detailLoading = Boolean(key && state.api && state.project);
+  if (!state.detailLoading) return;
   const pending = new AbortController();
   detailRequest = pending;
   try {
@@ -169,7 +184,7 @@ async function loadDetail(force = false) {
         ? state.api.deployment(projectId, key, pending.signal).catch(() => null) : null),
     ]);
     if (!pending.signal.aborted) {
-      Object.assign(state, { report, reviews, historicalRelease: historical?.deployment ?? null,
+      Object.assign(state, { detailLoading: false, report, reviews, historicalRelease: historical?.deployment ?? null,
         currentBaselineId: current?.previousDeploymentId });
       state.summaries.set(key, {
         deploymentId: key, status: report.status, regressionStatus: report.regression?.status,
@@ -183,7 +198,7 @@ async function loadDetail(force = false) {
   } catch (error) {
     if (!pending.signal.aborted) state.detailError = error.message;
   }
-  if (!pending.signal.aborted) render();
+  if (!pending.signal.aborted) { state.detailLoading = false; render(); }
 }
 
 function disconnect() {
@@ -192,6 +207,7 @@ function disconnect() {
   historySearch.cancel();
   quickSearch.cancel();
   detailKey = '';
+  pendingReviews.clear();
   Object.assign(state, { api: null, project: null, projects: [], deployments: [], services: [], environments: [],
     summaries: new Map(), evaluation: null, history: emptyHistory(), grafanaUrl: '', queue: 'all',
     report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '',
@@ -266,7 +282,7 @@ function updateHistory() {
 
 function requestHistory(offset = 0, immediate = false) {
   if (!state.project || !state.api) return;
-  state.history = { ...emptyHistory(), offset, loading: true };
+  state.history = { ...state.history, loading: true, error: '' };
   updateHistory();
   historySearch.request({ api: state.api, project: state.project.id, query: state.filter.trim(),
     service: state.service, environment: state.environment, offset }, immediate);
@@ -351,6 +367,12 @@ const actions = {
   },
   'reload-detail': () => { loadDetail(true); render(); },
   'history-retry': () => requestHistory(state.history.offset, true),
+  'history-clear': () => {
+    Object.assign(state, { filter: '', service: '', environment: '' });
+    requestHistory(0, true);
+    render();
+    app.querySelector('#release-filter')?.focus();
+  },
   'history-previous': () => requestHistory(Math.max(0, state.history.offset - pageSize), true),
   'history-next': () => requestHistory(state.history.offset + pageSize, true),
   refresh: async button => {
@@ -442,6 +464,53 @@ document.addEventListener('change', event => {
   }
   if (id === 'graph-release' && value) location.hash = route('dependencies', value);
 });
+async function saveReview({ api, projectId, deployment, rank, data, form }) {
+  const key = `${projectId}/${deployment}/${rank}`;
+  if (pendingReviews.has(key)) return;
+  const save = { api, deployment, draft: { ...data, candidateRank: rank } };
+  const previous = state.reviews.find(review => review.candidateRank === rank);
+  const currentProject = () => state.api === api && state.project?.id === projectId;
+  const currentDetail = () => currentProject() && detailKey === deployment;
+
+  function updateForm(target, review, saving) {
+    if (!target) return;
+    target.elements.verdict.value = review?.verdict ?? '';
+    target.elements.note.value = review?.note ?? '';
+    for (const control of target.elements) control.disabled = saving;
+    target.querySelector('button').textContent = saving ? 'Saving…' : 'Save review';
+  }
+
+  pendingReviews.set(key, save);
+  updateForm(form, save.draft, true);
+  let saved = false;
+  let result;
+  try {
+    result = await api.review(projectId, deployment, rank, data);
+    saved = true;
+    if (currentDetail()) {
+      state.reviews = [...state.reviews.filter(review => review.candidateRank !== rank), result];
+    }
+    if (currentProject()) toast('Review saved');
+  } catch (error) {
+    if (currentProject()) toast(`Review could not be saved. ${error.message}`);
+  } finally {
+    if (pendingReviews.get(key) === save) pendingReviews.delete(key);
+    if (currentDetail()) updateForm(app.querySelector(`[data-review="${rank}"]`), saved ? result : previous, false);
+  }
+
+  if (saved && currentProject()) {
+    try {
+      const stats = await api.evaluation(projectId);
+      if (currentProject()) {
+        state.evaluation = stats;
+        if (locationRoute().view === 'evaluation') render();
+      }
+    } catch {
+      if (currentProject()) toast('Review saved. Refresh the workspace to update evaluation totals.');
+    }
+  }
+}
+
 document.addEventListener('submit', async event => {
   const form = event.target;
   if (form.id !== 'connection-form' && !form.dataset.review) return;
@@ -476,16 +545,7 @@ document.addEventListener('submit', async event => {
       const project = state.project;
       const api = state.api;
       if (!api || !project || !deployment) return;
-      const review = await api.review(project.id, deployment.id, rank, data);
-      const stats = await api.evaluation(project.id);
-      if (state.project?.id === project.id && state.api === api) {
-        state.evaluation = stats;
-        if (selectedDeployment()?.id === deployment.id) {
-          state.reviews = [...state.reviews.filter(r => r.candidateRank !== rank), review];
-        }
-        toast('Review saved');
-      }
-      render();
+      await saveReview({ api, projectId: project.id, deployment: deployment.id, rank, data, form });
     }
   } catch (error) {
     const message = form.querySelector('#connection-error');
@@ -515,6 +575,9 @@ window.addEventListener('hashchange', () => {
   render();
   if (locationRoute().view === 'deployments') requestHistory(state.history.offset, true);
   window.scrollTo(0, 0);
+  if (state.api && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    app.querySelector('#main')?.animate([{ opacity: 0.55 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
+  }
 });
 async function restoreSession() {
   const api = client();
@@ -528,8 +591,9 @@ async function restoreSession() {
     const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
     state.grafanaUrl = settings.grafanaUrl;
     await loadWorkspace(projects[0], api, projects);
-    return;
   } catch {}
-  render();
+  restoringSession = false;
+  if (!state.api) render();
 }
+render();
 restoreSession();

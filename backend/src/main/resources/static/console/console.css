@@ -271,3 +271,26 @@ dialog::backdrop { background: #14223899; backdrop-filter: blur(2px); }
   .review-form { grid-template-columns: 1fr 1fr; }
   .review-form input { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* Reserve space for the history and evidence panels across loading states. */
+html { scrollbar-gutter: stable; }
+.results-slot { min-block-size: 192px; }
+.investigation-slot { min-block-size: 230px; }
+.skeleton { padding: 22px 18px; min-block-size: 192px; }
+.skeleton-detail { min-block-size: 230px; }
+.skeleton-graph { min-block-size: 385px; }
+.skeleton-lines { display: grid; gap: 17px; }
+.skeleton-lines i { display: block; block-size: 16px; border-radius: 5px; background: var(--line); }
+.skeleton-lines i:nth-child(2) { inline-size: 76%; }
+.skeleton-lines i:nth-child(3) { inline-size: 54%; }
+.session-shell .skeleton { padding-inline: 0; }
+.review-form button { min-inline-size: 7rem; }
+.toolbar > *, .crumbs > strong { min-inline-size: 0; }
+.crumbs > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 455px) {
+  .review-form { grid-template-columns: minmax(0, 1fr); }
+  .review-form input { grid-area: auto; }
+  .review-form button { justify-self: start; }
+  .toolbar > select { flex: 1 1 120px; }
+}
+.empty > .btn { margin-block-start: 10px; }
