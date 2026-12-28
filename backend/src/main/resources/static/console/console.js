@@ -13,7 +13,7 @@ const state = {
   summaries: new Map(), evaluation: null, history: emptyHistory(),
   api: null, authUser: null, authMode: 'password', needsBootstrap: false,
   grafanaUrl: '', days: 7, service: '', environment: '', filter: '', queue: 'all',
-  report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '', node: null, menu: false,
+  report: null, reviews: [], advanced: null, historicalRelease: null, detailLoading: false, detailError: '', node: null, menu: false,
 };
 let workspaceRequest;
 let detailRequest;
@@ -210,7 +210,7 @@ function disconnect() {
   pendingReviews.clear();
   Object.assign(state, { api: null, project: null, projects: [], deployments: [], services: [], environments: [],
     summaries: new Map(), evaluation: null, history: emptyHistory(), grafanaUrl: '', queue: 'all',
-    report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '',
+    report: null, reviews: [], advanced: null, historicalRelease: null, detailLoading: false, detailError: '',
     filter: '', service: '', environment: '', node: null, menu: false });
   location.hash = route('overview');
   render();
@@ -233,7 +233,7 @@ async function loadWorkspace(project, api = state.api, projects = state.projects
   Object.assign(state, { api, project, projects, deployments: result.deployments,
     services: result.services, environments: result.environments,
     summaries: new Map(result.summaries.map(s => [s.deploymentId, s])), evaluation: result.evaluation,
-    report: null, reviews: [], advanced: null, historicalRelease: null, detailError: '' });
+    report: null, reviews: [], advanced: null, historicalRelease: null, detailLoading: false, detailError: '' });
   if (dialog.open) dialog.close();
   loadDetail();
   render();
