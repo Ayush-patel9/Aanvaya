@@ -19,7 +19,10 @@ const mimeTypes = {
 
 function startStubServer() {
   const projectId = '11111111-2222-3333-4444-555555555555';
+  const secondProjectId = '21111111-2222-3333-4444-555555555555';
   const deploymentId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const oldId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee1';
+  const secondId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee2';
   const deployment = {
     id: deploymentId,
     projectId,
@@ -31,6 +34,10 @@ function startStubServer() {
     commitSha: 'a'.repeat(40),
     deployedAt: new Date().toISOString(),
   };
+  const olderDeployment = { ...deployment, id: oldId, version: 'v1-historical' };
+  const secondDeployment = { ...deployment, id: secondId, projectId: secondProjectId, version: 'v3-catalog' };
+  const summary = { status: 'COMPLETE', regressionStatus: 'REGRESSION_DETECTED',
+    candidateCount: 1, dependencyStatus: 'COLLECTED' };
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
@@ -64,25 +71,50 @@ function startStubServer() {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(body));
       };
-      if (url.pathname === '/api/v1/projects') return send([{ id: projectId, slug: 'demo', name: 'Demo Store', repository: 'acme/demo' }]);
+      if (url.pathname === '/api/v1/projects') return send([
+        { id: projectId, slug: 'demo', name: 'Demo Store', repository: 'acme/demo' },
+        { id: secondProjectId, slug: 'catalog', name: 'Catalog Store', repository: 'acme/catalog' },
+      ]);
       if (url.pathname === '/api/v1/console/settings') return send({ grafanaUrl: 'http://127.0.0.1:3000' });
-      if (url.pathname.endsWith('/deployments')) return send([deployment]);
+      if (url.pathname.endsWith('/deployments/activity')) {
+        const release = url.pathname.includes(secondProjectId) ? secondDeployment : deployment;
+        const today = release.deployedAt.slice(0, 10);
+        return send({ today, days: [{ day: today, deployments: 104, regressions: 1, investigated: 1,
+          services: [release.serviceKey] }], regressions: [release] });
+      }
+      if (url.pathname.endsWith('/deployments')) {
+        if (url.pathname.includes(secondProjectId)) return send([secondDeployment]);
+        return send(url.searchParams.get('q') === olderDeployment.version ? [olderDeployment] : [deployment]);
+      }
+      if (url.pathname.endsWith('/deployments/' + oldId)) return send({ deployment: olderDeployment });
       if (url.pathname.endsWith('/services')) return send([{ key: 'checkout' }]);
       if (url.pathname.endsWith('/environments')) return send([{ key: 'production' }]);
       if (url.pathname.endsWith('/investigations')) {
-        return send([{ deploymentId, status: 'COMPLETE', regressionStatus: 'NO_REGRESSION_DETECTED', candidateCount: 0, dependencyStatus: 'NO_DEPENDENCIES_OBSERVED' }]);
+        if (url.searchParams.getAll('deploymentId').includes(oldId)) return send([{ deploymentId: oldId, ...summary }]);
+        return send([{ deploymentId: url.pathname.includes(secondProjectId) ? secondId : deploymentId, ...summary }]);
       }
-      if (url.pathname.endsWith('/evaluation')) return send({ candidates: 0, reviewed: 0, topCandidateConfirmationRate: null });
-      if (url.pathname.endsWith('/investigation/advanced')) return send({ historicalIncidents: [], kafkaReceipt: null });
+      if (url.pathname.endsWith('/investigation/evaluation')) return send([]);
+      if (url.pathname.endsWith('/evaluation')) {
+        const from = url.searchParams.get('from');
+        return send({ candidates: from ? 1 : 2, reviewed: 0, topCandidateConfirmationRate: null });
+      }
+      if (url.pathname.endsWith('/investigation/advanced')) {
+        return send({ historicalIncidents: [], kafkaReceipt: null, llmEnabled: true });
+      }
+      if (url.pathname.endsWith('/investigation/brief') && req.method === 'PUT') {
+        return send({ text: 'The observed reserve calls support the investigation.', model: 'test-fixture' });
+      }
       if (url.pathname.endsWith('/investigation')) {
+        const release = url.pathname.includes(secondId) ? secondDeployment
+          : url.pathname.includes(oldId) ? olderDeployment : deployment;
         return send({
-          deploymentId,
+          deploymentId: release.id,
           status: 'COMPLETE',
-          release: deployment,
+          release,
           telemetry: { status: 'COLLECTED' },
           changes: { status: 'COLLECTED', files: [] },
           regression: { status: 'NO_REGRESSION_DETECTED' },
-          rootCauseAnalysis: { status: 'NOT_APPLICABLE', candidates: [] },
+          rootCauseAnalysis: { status: 'HYPOTHESES_FOUND', candidates: [{ operation: 'reserve', releaseTraceCount: 2 }] },
           dependencyGraph: {
             status: 'COLLECTED',
             nodes: ['checkout', 'inventory'],
@@ -119,18 +151,12 @@ function startStubServer() {
 }
 
 async function main() {
-  let playwright;
-  try {
-    playwright = await import('playwright');
-  } catch {
-    console.log('Playwright not installed; skipping browser smoke test.');
-    return;
-  }
+  const playwright = await import('playwright');
 
   const externalBaseUrl = process.env.CONSOLE_BASE_URL;
   const stub = externalBaseUrl ? null : await startStubServer();
   const baseUrl = externalBaseUrl || stub.baseUrl;
-  const browser = await playwright.chromium.launch({ headless: true });
+  const browser = await playwright.chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL });
   let page;
 
   try {
@@ -161,6 +187,32 @@ async function main() {
       await page.getByRole('heading', { name: heading }).waitFor({ timeout: 10_000 });
     }
 
+    if (stub) {
+      assert.equal(await page.getByLabel('Release totals').locator('.stat strong').first().textContent(), '104');
+      await nav.getByRole('link', { name: 'Deployments', exact: true }).click();
+      await page.getByRole('searchbox', { name: 'Search deployments' }).fill('v1-historical');
+      const oldRow = page.getByRole('row').filter({ hasText: 'v1-historical' });
+      await oldRow.getByText('Regression', { exact: true }).waitFor();
+
+      const advancedRequests = '**/investigation/advanced';
+      let releaseAdvanced;
+      const advancedReleased = new Promise(resolve => { releaseAdvanced = resolve; });
+      await page.route(advancedRequests, async route => {
+        await advancedReleased;
+        await route.continue();
+      });
+      await nav.getByRole('link', { name: 'Investigations', exact: true }).click();
+      const note = page.getByRole('textbox', { name: 'Review note' });
+      try { await note.fill('Draft review'); }
+      finally { releaseAdvanced(); }
+      await page.getByRole('heading', { name: 'Similar past incidents' }).waitFor();
+      await page.unroute(advancedRequests);
+      assert.equal(await note.inputValue(), 'Draft review');
+      await page.getByRole('button', { name: 'Generate brief' }).click();
+      await page.locator('.brief-text').filter({ hasText: 'The observed reserve calls support the investigation.' }).waitFor();
+      assert.equal(await note.inputValue(), 'Draft review');
+    }
+
     // Verify dependency graph keyboard selection and live-region announcement.
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await nav.getByRole('link', { name: 'Dependencies', exact: true }).click();
@@ -181,6 +233,58 @@ async function main() {
     await nav.getByRole('link', { name: 'Evaluation', exact: true }).click();
     await page.locator('#evaluation-period').selectOption('30');
     await page.getByLabel('Evaluation totals').getByText('Last 30 days').waitFor({ timeout: 10_000 });
+    if (stub) {
+      const hypotheses = page.getByLabel('Evaluation totals').locator('.stat strong').first();
+      assert.equal(await hypotheses.textContent(), '1');
+      await page.getByRole('button', { name: 'Refresh data' }).click();
+      await page.getByText('Workspace refreshed', { exact: true }).waitFor();
+      await hypotheses.waitFor();
+      assert.equal(await hypotheses.textContent(), '1', 'Refresh should keep the filtered totals');
+
+      const evaluationRequests = '**/evaluation?*';
+      let releaseEarlierResponse;
+      const earlierResponseReleased = new Promise(resolve => { releaseEarlierResponse = resolve; });
+      let finishEarlierRequest;
+      const earlierRequestFinished = new Promise(resolve => { finishEarlierRequest = resolve; });
+      await page.route(evaluationRequests, async route => {
+        const from = new URL(route.request().url()).searchParams.get('from');
+        const earlier = Date.now() - Date.parse(from) > 80 * 86_400_000;
+        if (earlier) await earlierResponseReleased;
+        try { await route.fulfill({ json: { candidates: earlier ? 3 : 1, reviewed: 0 } }); }
+        catch (error) { if (!earlier) throw error; }
+        finally { if (earlier) finishEarlierRequest(); }
+      });
+      const earlierRequest = page.waitForRequest(url => url.url().includes('/evaluation?'));
+      await page.getByLabel('Evaluation period').selectOption('90');
+      await earlierRequest;
+      await page.getByLabel('Evaluation period').selectOption('7');
+      await page.getByLabel('Evaluation totals').getByText('Last 7 days').waitFor();
+      releaseEarlierResponse();
+      await earlierRequestFinished;
+      await page.unroute(evaluationRequests);
+      assert.equal(await hypotheses.textContent(), '1', 'An older response should never replace the latest totals');
+
+      await page.getByRole('button', { name: /Switch project,/ }).click();
+      await page.getByRole('button', { name: 'Catalog Store' }).click();
+      await page.getByRole('link', { name: 'Inspect v3-catalog' }).click();
+      const shared = await context.newPage();
+      try {
+        await shared.goto(page.url());
+        await shared.getByRole('button', { name: /Use API key or token instead/i }).click();
+        await shared.locator('#api-token').fill(token);
+        await shared.getByRole('button', { name: /Connect workspace/i }).click();
+        await shared.getByRole('button', { name: 'Switch project, Catalog Store' }).waitFor();
+        await shared.locator('.detail-grid > section').last().getByText(/^v3-catalog ·/).waitFor();
+      } finally {
+        await shared.close();
+      }
+      await page.evaluate(() => {
+        location.hash = '#/investigations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee2?project=91111111-2222-3333-4444-555555555555';
+      });
+      await page.getByRole('heading', { name: 'Project unavailable' }).waitFor();
+      await page.getByRole('link', { name: 'Back to overview' }).click();
+      await page.getByRole('heading', { name: 'Release overview' }).waitFor();
+    }
 
     // Verify mobile layout and navigation toggle.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -191,7 +295,7 @@ async function main() {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert.ok(overflow <= 2, `Unexpected horizontal overflow on mobile: ${overflow}px`);
 
-    console.log('Browser smoke tests passed (desktop navigation, token connection, mobile layout).');
+    console.log('Browser smoke tests passed (navigation, data, interactions, and mobile layout).');
   } catch (error) {
     if (page) {
       await fs.mkdir(screenshotDir, { recursive: true });

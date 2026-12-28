@@ -7,6 +7,7 @@ import java.util.UUID;
 import dev.releaselens.PageResponse;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -48,8 +49,11 @@ class InvestigationController {
     @GetMapping("/api/v1/projects/{projectId}/investigations")
     ResponseEntity<List<InvestigationSummary>> recent(@PathVariable UUID projectId,
             @RequestParam(defaultValue = "100") @Min(1) @Max(100) int limit,
-            @RequestParam(defaultValue = "0") @Min(0) int offset) {
-        var summaries = jdbc.sql("""
+            @RequestParam(defaultValue = "0") @Min(0) int offset,
+            @RequestParam(name = "deploymentId", required = false) @Size(min = 1, max = 100)
+                    List<UUID> deploymentIds) {
+        boolean filtered = deploymentIds != null && !deploymentIds.isEmpty();
+        var query = jdbc.sql("""
                 SELECT d.id AS deployment_id,
                        COALESCE(i.report->>'status',
                            CASE WHEN o.deployment_id IS NULL THEN 'NOT_QUEUED' ELSE 'PENDING' END) AS status,
@@ -60,10 +64,11 @@ class InvestigationController {
                 LEFT JOIN deployment_outbox o ON o.deployment_id = d.id
                 LEFT JOIN investigations i ON i.deployment_id = d.id
                 WHERE d.project_id = :project
+                """ + (filtered ? " AND d.id IN (:deploymentIds) " : "") + """
                 ORDER BY d.deployed_at DESC, d.id DESC LIMIT :limit OFFSET :offset
-                """).param("project", projectId).param("limit", limit + 1).param("offset", offset)
-                .query(InvestigationSummary.class).list();
-        return PageResponse.of(summaries, limit);
+                """).param("project", projectId).param("limit", limit + 1).param("offset", offset);
+        if (filtered) query.param("deploymentIds", deploymentIds);
+        return PageResponse.of(query.query(InvestigationSummary.class).list(), limit);
     }
 
     @GetMapping("/api/v1/projects/{projectId}/deployments/{deploymentId}/investigation")

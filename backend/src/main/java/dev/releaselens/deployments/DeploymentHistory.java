@@ -1,17 +1,21 @@
 package dev.releaselens.deployments;
 
 import java.sql.Types;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import dev.releaselens.catalog.ProjectCatalog;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +26,7 @@ class DeploymentHistory {
     private static final String GITHUB_ACTIONS = "github-actions";
     private static final String GITHUB_WEBHOOK = "github-webhook";
     private static final int CACHED_DEPLOYMENTS = 101;
+    private static final int ACTIVITY_DAYS = 30;
     private static final DataClassRowMapper<Deployment> DEPLOYMENT_ROW = new DataClassRowMapper<>(Deployment.class);
 
     private final JdbcClient jdbc;
@@ -40,6 +45,8 @@ class DeploymentHistory {
 
     record Registration(Deployment deployment, boolean created) {}
     record DeploymentDetail(Deployment deployment, UUID previousDeploymentId) {}
+    record ActivityDay(LocalDate day, long deployments, long regressions, long investigated, List<String> services) {}
+    record Activity(LocalDate today, List<ActivityDay> days, List<Deployment> regressions) {}
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Registration register(UUID projectId, String authorization, DeploymentController.DeploymentReport report) {
@@ -149,6 +156,53 @@ class DeploymentHistory {
                 .param("offset", offset)
                 .query(Deployment.class)
                 .list();
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Activity activity(UUID projectId, ZoneId zone) {
+        catalog.requireProject(projectId);
+        LocalDate today = LocalDate.now(zone);
+        LocalDate firstDay = today.minusDays(ACTIVITY_DAYS - 1);
+        // Resolve local midnights with Java's zone rules before passing the instants to PostgreSQL.
+        var boundaries = IntStream.rangeClosed(0, ACTIVITY_DAYS)
+                .mapToObj(offset -> firstDay.plusDays(offset).atStartOfDay(zone).toOffsetDateTime())
+                .toList();
+        var days = jdbc.sql("""
+                WITH days AS (
+                    SELECT CAST(:firstDay AS date) + (ordinality::int - 1) AS day, starts_at,
+                           lead(starts_at) OVER (ORDER BY ordinality) AS ends_at
+                    FROM unnest(CAST(:boundaries AS timestamptz[])) WITH ORDINALITY AS bounds(starts_at, ordinality)
+                )
+                SELECT days.day,
+                       count(*) AS deployments,
+                       count(*) FILTER (WHERE i.report #>> '{regression,status}' = 'REGRESSION_DETECTED') AS regressions,
+                       count(*) FILTER (WHERE i.report->>'status' IN ('COMPLETE', 'PARTIAL')) AS investigated,
+                       array_agg(DISTINCT d.service_key) AS services
+                FROM days
+                JOIN deployments d ON d.project_id = :projectId
+                  AND d.deployed_at >= days.starts_at AND d.deployed_at < days.ends_at
+                LEFT JOIN investigations i ON i.deployment_id = d.id
+                GROUP BY days.day
+                ORDER BY days.day
+                """).param("firstDay", firstDay)
+                .param("boundaries", new SqlArrayValue("timestamptz", boundaries.stream()
+                        .map(OffsetDateTime::toString).toArray()))
+                .param("projectId", projectId)
+                .query((row, index) -> new ActivityDay(row.getObject("day", LocalDate.class),
+                        row.getLong("deployments"), row.getLong("regressions"), row.getLong("investigated"),
+                        List.of((String[]) row.getArray("services").getArray())))
+                .list();
+        var regressions = jdbc.sql("""
+                SELECT d.*
+                FROM deployments d
+                JOIN investigations i ON i.deployment_id = d.id
+                WHERE d.project_id = :projectId AND d.deployed_at >= :start AND d.deployed_at < :end
+                  AND i.report #>> '{regression,status}' = 'REGRESSION_DETECTED'
+                ORDER BY d.deployed_at DESC, d.id DESC LIMIT 4
+                """).param("projectId", projectId)
+                .param("start", boundaries.getFirst()).param("end", boundaries.getLast())
+                .query(Deployment.class).list();
+        return new Activity(today, days, regressions);
     }
 
     DeploymentDetail get(UUID projectId, UUID deploymentId) {

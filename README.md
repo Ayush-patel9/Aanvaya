@@ -122,8 +122,9 @@ Use `Authorization: Bearer <token>` and send JSON for requests with a body. The 
 | `POST /api/v1/ingest/projects/{projectId}/deployments` | Project ingestion token | Records a successful rollout |
 | `POST /api/v1/ingest/projects/{projectId}/github` | GitHub signature | Records a successful GitHub deployment status |
 | `GET /api/v1/projects/{projectId}/deployments` | Admin | Lists deployments by rollout time, latest first, with optional `serviceKey`, `environmentKey`, and `q` filters |
+| `GET /api/v1/projects/{projectId}/deployments/activity` | Project reader | Returns the last 30 calendar days of deployment activity and up to four recent regressions. Pass an IANA `zone` to group by local dates. The default is UTC. |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}` | Admin | Returns `deployment` and `previousDeploymentId` within the same target |
-| `GET /api/v1/projects/{projectId}/investigations` | Admin | Lists deployment investigation summaries in rollout order |
+| `GET /api/v1/projects/{projectId}/investigations` | Project reader | Lists investigation summaries in rollout order. Repeat `deploymentId` up to 100 times to look up summaries for a specific set of deployments. |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation` | Admin | Returns investigation evidence or its processing status |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation/advanced` | Admin | Returns the Kafka receipt, confirmed historical incidents, and any saved brief or issue |
 | `GET / PUT / DELETE /api/v1/projects/{projectId}/regression-rules` | Admin / Operator | Reads, replaces, or resets project regression thresholds |
