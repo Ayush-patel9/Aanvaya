@@ -57,6 +57,24 @@ public class ProjectCatalog {
                 .list();
     }
 
+    List<Project> listForUser(UUID userId, int limit, int offset) {
+        if (userId == null) {
+            return List.of();
+        }
+        return jdbc.sql("""
+                SELECT p.id, p.slug, p.name, p.repository, p.created_at
+                FROM projects p
+                JOIN project_memberships m ON m.project_id = p.id
+                WHERE m.user_id = :userId
+                ORDER BY p.slug LIMIT :limit OFFSET :offset
+                """)
+                .param("userId", userId)
+                .param("limit", limit)
+                .param("offset", offset)
+                .query(Project.class)
+                .list();
+    }
+
     Project get(UUID projectId) {
         return jdbc.sql("""
                 SELECT id, slug, name, repository, created_at

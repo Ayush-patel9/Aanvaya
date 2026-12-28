@@ -64,6 +64,7 @@ Aanvaya/
 | `V12` | `V12__security_users_api_keys_sessions.sql` | `users` (Argon2id), `user_sessions`, `api_keys` |
 | `V13` | `V13__scalability_idempotency_and_job_queue.sql` | `idempotency_keys`, `background_jobs` |
 | `V14` | `V14__reliability_auto_rollbacks.sql` | `rollback_policies`, `rollback_events` |
+| `V15` | `V15__project_access_memberships.sql` | `project_memberships` (project-scoped operator access) |
 
 ## Docker Compose Overlays
 
