@@ -108,7 +108,7 @@ function render() {
   }
   if (!state.api) {
     document.title = 'Aanvaya';
-    if (!app.querySelector('.welcome')) app.innerHTML = welcome();
+    if (!app.querySelector('#connection-form')) app.innerHTML = welcome();
     return;
   }
 
