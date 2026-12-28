@@ -246,6 +246,7 @@ function investigationDetail(state, selected) {
           ? `<p class="muted">${escape(report.regression.reason)}</p>` : ''}
       </section>
       <section class="evidence"><div class="inline"><h3>Ranked hypotheses</h3>${badge(report.rootCauseAnalysis?.status)}</div>
+        ${report.rootCauseAnalysis?.traceEvidence?.status ? `<small>Tempo trace evidence: ${escape(report.rootCauseAnalysis.traceEvidence.status.replaceAll('_', ' ').toLowerCase())} (${num(report.rootCauseAnalysis.traceEvidence.baselineWindow?.traceCount ?? 0)} baseline · ${num(report.rootCauseAnalysis.traceEvidence.releaseWindow?.traceCount ?? 0)} release traces)</small>` : ''}
         ${report.rootCauseAnalysis?.rankingMethod === 'XGBOOST'
           ? `<small>XGBoost model ${escape(report.rootCauseAnalysis.modelVersion)}</small>` : ''}
         ${report.rootCauseAnalysis?.reason ? `<p class="muted">${escape(report.rootCauseAnalysis.reason)}</p>` : ''}
