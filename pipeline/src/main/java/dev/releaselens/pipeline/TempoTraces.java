@@ -22,7 +22,7 @@ class TempoTraces {
         this.baseUrl = baseUrl.replaceFirst("/+$", "");
     }
 
-    JsonNode search(EvidenceJobs.Job job, String version, Instant from, Instant to, int limit,
+    String searchUrl(EvidenceJobs.Job job, String version, Instant from, Instant to, int limit,
             int spansPerTrace, String additionalFilter, String projection) {
         String query = """
                 { resource.releaselens.project.id = %s && resource.service.name = %s
@@ -32,10 +32,22 @@ class TempoTraces {
                 additionalFilter, projection).strip() + " with (most_recent=true)";
         // Include traces that started before the window. Bound the upper search time
         // so newer traffic cannot crowd the sampled window out of the result.
-        URI uri = URI.create(baseUrl + "/api/search?q=" + URLEncoder.encode(query, StandardCharsets.UTF_8)
+        return baseUrl + "/api/search?q=" + URLEncoder.encode(query, StandardCharsets.UTF_8)
                 + "&start=" + from.minusSeconds(TRACE_LOOKBACK_SECONDS).getEpochSecond()
                 + "&end=" + (to.getEpochSecond() + 1)
-                + "&limit=" + limit + "&spss=" + spansPerTrace);
+                + "&limit=" + limit + "&spss=" + spansPerTrace;
+    }
+
+    String traceUrl(String traceId) {
+        if (!validTraceId(traceId)) {
+            throw new IllegalArgumentException("Invalid Tempo trace ID");
+        }
+        return baseUrl + "/api/traces/" + traceId;
+    }
+
+    JsonNode search(EvidenceJobs.Job job, String version, Instant from, Instant to, int limit,
+            int spansPerTrace, String additionalFilter, String projection) {
+        URI uri = URI.create(searchUrl(job, version, from, to, limit, spansPerTrace, additionalFilter, projection));
         var result = http.get(uri, "");
         var traces = result.path("traces");
         if (!traces.isArray() && !result.path("metrics").isObject()) {
