@@ -125,9 +125,12 @@ export function dependencyGraph(stage, graph, selected) {
   activeColumns.forEach((column, columnIndex) => column.forEach((name, row) => {
     const x = width * (columnIndex + .5) / activeColumns.length;
     const y = height * (row + 1) / (column.length + 1);
+    const inCount = edges.filter(edge => edge.target === name).length;
+    const outCount = edges.filter(edge => edge.source === name).length;
     points.set(name, { x, y });
     stage.insertAdjacentHTML('beforeend', `<button type="button" class="graph-node ${selected === name ? 'active' : selected && !connected.has(name) ? 'deemphasized' : ''}"
-      style="left:${x - 72}px;top:${y - 22}px" data-node="${escape(name)}" aria-pressed="${selected === name}">
+      style="left:${x - 72}px;top:${y - 22}px" data-node="${escape(name)}" aria-pressed="${selected === name}"
+      aria-label="${escape(`${name}: ${inCount} incoming, ${outCount} outgoing`)}">
       ${icon('deploy', 15)}<span>${escape(name)}</span></button>`);
   }));
   for (const edge of edges) {

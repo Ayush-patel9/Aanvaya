@@ -82,3 +82,59 @@ Every `/api/v1/**` response includes `X-RateLimit-Limit`, `X-RateLimit-Remaining
 - **HTTPS hardening**: When HTTPS is detected (or `RELEASELENS_COOKIE_SECURE=true`), cookies gain the `Secure` attribute and `__Host-` prefix (`__Host-aanvaya_session`).
 - **CSRF protection**: Cookie-authenticated mutations (`POST`, `PUT`, `PATCH`, `DELETE`) must supply an `X-XSRF-TOKEN` header matching the `XSRF-TOKEN` cookie (constant-time `MessageDigest.isEqual`). Stateless `Bearer` / `X-API-Key` requests are exempt.
 - **Security headers**: `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy: geolocation=(), microphone=(), camera=()`.
+
+## 7. Production Token Rotation & Secret Handling
+
+Never commit `.env` files, private keys, or live tokens to Git. All examples below use placeholders only.
+
+### Secret Storage Guidance
+
+| Environment | Recommended Storage |
+| --- | --- |
+| GitHub Actions CI | Repository or environment encrypted secrets (`RELEASELENS_INGESTION_TOKEN`) |
+| Docker Compose (single host) | Permission-restricted `.env` (`chmod 600 .env`) or Docker secrets mounted at `/run/secrets/*` |
+| Production / Kubernetes | External secret manager (Vault, AWS Secrets Manager, GCP Secret Manager, Azure Key Vault) synced into runtime env/files |
+| Operator consoles | Argon2id username/password sessions using `HttpOnly` + `Secure` cookies (never store tokens in `localStorage`) |
+
+Generate 256-bit random tokens with `openssl rand -hex 32`. Never pass credentials in URL query parameters or log them.
+
+### Rotation & Revocation Procedures
+
+1. **Project ingestion token** (used by CI deployment reporting):
+   ```sh
+   curl -fsS -X POST \
+     -H "Authorization: Bearer <ADMIN_TOKEN_OR_PROJECT_ADMIN_KEY>" \
+     "https://<AANVAYA_HOST>/api/v1/projects/<PROJECT_ID>/ingestion-token"
+   ```
+   - Immediately updates `projects.ingestion_token_digest` (the previous token stops working at once).
+   - Store the returned replacement in the repository's `RELEASELENS_INGESTION_TOKEN` secret before the next deployment workflow runs.
+
+2. **Server-managed API keys (`anv_...`)** (zero-downtime rotation):
+   - Create a replacement key via `POST /api/v1/api-keys` (with the minimum required role and an `expiresInDays` limit, e.g., `90`).
+   - Deploy the new key to the consumer service and confirm traffic succeeds.
+   - Revoke the old key immediately via `DELETE /api/v1/api-keys/<OLD_KEY_ID>`.
+
+3. **Administrator token (`RELEASELENS_ADMIN_TOKEN`)**:
+   - Prefer disabling the static env token once Argon2id `ADMIN` accounts and scoped `anv_...` API keys are active.
+   - To rotate the static token: update the secret in your secret manager, perform a rolling restart of all `api` replicas behind Envoy (`compose.scale.yaml`), and verify the old token returns `401 Unauthorized`.
+
+4. **Metrics scrape token (`RELEASELENS_METRICS_TOKEN`)**:
+   - Rotate the secret in both the API and Prometheus (`/run/secrets/metrics_token`), ensuring it stays distinct from `RELEASELENS_ADMIN_TOKEN` (enforced at API startup).
+   - Reload Prometheus and confirm the `releaselens-api` scrape target stays `UP`.
+
+5. **GitHub webhook signing key (`RELEASELENS_GITHUB_WEBHOOK_KEY`)**:
+   - Rotate the project binding via `POST /api/v1/projects/<PROJECT_ID>/github-webhook` and update the webhook secret in GitHub repository settings so deliveries continue passing HMAC verification.
+
+6. **Rollback webhook signing key (`RELEASELENS_ROLLBACK_SIGNING_KEY`)**:
+   - Update both the API secret and the receiver's `X-Aanvaya-Signature` verifier during a coordinated rollout.
+
+7. **User passwords & compromised sessions**:
+   - Users rotate their own password via `PUT /api/v1/auth/password`, which automatically revokes all existing sessions for that user.
+   - Administrators can immediately disable a compromised account via `PATCH /api/v1/users/<USER_ID>/status` (`{"enabled": false}`), which revokes all active sessions.
+
+### Incident Checklist for a Leaked Secret
+
+1. Revoke or rotate the affected credential immediately using the steps above.
+2. Check structured API logs (`X-Request-Id`, `principal`, `httpMethod`, `httpPath`) for unauthorized usage.
+3. Audit `api_keys` (`last_used_at`), `rollback_events`, and recent `deployments` for unexpected mutations.
+4. Rotate any downstream secrets that may have been exposed in the same environment.

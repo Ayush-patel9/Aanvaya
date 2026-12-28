@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { escape, route, deploymentResults, deploymentStatus, investigations, overview, pages } from '../../backend/src/main/resources/static/console/views.js';
+import { escape, route, deploymentResults, deploymentStatus, investigations, overview, pages, graphSelectionStatus, evaluation } from '../../backend/src/main/resources/static/console/views.js';
 import { debouncedSearch } from '../../backend/src/main/resources/static/console/search.js';
 import { client } from '../../backend/src/main/resources/static/console/api.js';
 import { dependencyGraph } from '../../backend/src/main/resources/static/console/graphics.js';
@@ -233,4 +233,37 @@ test('completed reports flag a changed predecessor from current deployment histo
   state.currentBaselineId = 'late-arrival';
   assert.match(investigations(state, state.deployments[0]), /different predecessor/);
   assert.equal(state.report.baselineDeploymentId, 'original');
+});
+
+test('evaluation view renders period selector and handles empty metrics cleanly', () => {
+  const state = workspace();
+  state.evaluationDays = 30;
+  state.evaluation = { candidates: 0, reviewed: 0, confirmed: 0, rejected: 0, unsure: 0, reviewCoverage: null, topCandidateConfirmationRate: null };
+  const html = evaluation(state);
+  assert.match(html, /id="evaluation-period"/);
+  assert.match(html, /value="30" selected/);
+  assert.match(html, /Last 30 days/);
+  assert.match(html, /No reviewable hypotheses/);
+});
+
+test('evaluation API sends optional from and to date bounds', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async target => {
+    calls.push(new URL(target, 'https://aanvaya.test'));
+    return { ok: true, status: 200, headers: new Headers(), json: async () => ({ candidates: 0 }) };
+  });
+  await client('tok').evaluation('p1', { from: '2026-12-01T00:00:00Z', to: '2026-12-07T00:00:00Z' });
+  assert.equal(calls[0].pathname, '/api/v1/projects/p1/evaluation');
+  assert.equal(calls[0].searchParams.get('from'), '2026-12-01T00:00:00Z');
+  assert.equal(calls[0].searchParams.get('to'), '2026-12-07T00:00:00Z');
+});
+
+test('dependency graph selection status announces node and edge details', () => {
+  const graph = {
+    nodes: ['checkout', 'inventory'],
+    edges: [{ source: 'checkout', target: 'inventory', observedCalls: 4, traceCount: 2, traceIds: ['abcd'] }],
+  };
+  assert.match(graphSelectionStatus(graph, null), /Showing all 1 observed edges across 2 services/);
+  assert.match(graphSelectionStatus(graph, 'checkout'), /Selected checkout: 0 incoming, 1 outgoing edge\./);
+  assert.match(graphSelectionStatus(graph, 'inventory'), /Selected inventory: 1 incoming, 0 outgoing edge\./);
 });

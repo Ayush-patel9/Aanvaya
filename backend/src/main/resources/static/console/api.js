@@ -87,6 +87,12 @@ export function client(token = '') {
     review: (project, id, rank, body) => request(`/projects/${project}/deployments/${id}/investigation/evaluation/${rank}`, {
       method: 'PUT', body,
     }),
-    evaluation: project => request(`/projects/${project}/evaluation`),
+    evaluation: (project, range = {}) => {
+      const params = new URLSearchParams();
+      if (range.from) params.set('from', range.from);
+      if (range.to) params.set('to', range.to);
+      const query = params.toString();
+      return request(`/projects/${project}/evaluation${query ? `?${query}` : ''}`);
+    },
   };
 }
