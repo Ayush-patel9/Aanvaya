@@ -180,7 +180,7 @@ async function main() {
     // Verify evaluation time-window selector.
     await nav.getByRole('link', { name: 'Evaluation', exact: true }).click();
     await page.locator('#evaluation-period').selectOption('30');
-    await page.getByText('Last 30 days').first().waitFor({ timeout: 10_000 });
+    await page.getByLabel('Evaluation totals').getByText('Last 30 days').waitFor({ timeout: 10_000 });
 
     // Verify mobile layout and navigation toggle.
     await page.setViewportSize({ width: 390, height: 844 });
