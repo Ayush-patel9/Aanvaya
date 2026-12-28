@@ -40,3 +40,39 @@ groups:
         annotations:
           summary: "High 5xx error rate on Aanvaya API"
           description: "HTTP 5xx error rate has exceeded 2% over 5 minutes (current: {{ $value }})."
+
+      - alert: AanvayaWorkerQueueLagHigh
+        expr: aanvaya_worker_queue_oldest_lag_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Worker queue lag high for {{ $labels.kind }}"
+          description: "Oldest pending {{ $labels.kind }} job has been waiting over 5 minutes ({{ $value }}s). See docs/RELIABILITY.md."
+
+      - alert: AanvayaWorkerProcessingFailures
+        expr: aanvaya_worker_queue_failures > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Worker processing failures detected for {{ $labels.kind }}"
+          description: "{{ $value }} {{ $labels.kind }} job(s) recorded last_error diagnostics."
+
+      - alert: AanvayaOutboxLagHigh
+        expr: aanvaya_outbox_oldest_lag_seconds > 120
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Deployment outbox lag high"
+          description: "Oldest unpublished deployment outbox event is {{ $value }}s old."
+
+      - alert: AanvayaJobQueueDeadLetters
+        expr: aanvaya_background_jobs_dead_letter > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Background jobs in DEAD_LETTER state"
+          description: "{{ $value }} background job(s) exhausted retries and require operator inspection."
