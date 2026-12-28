@@ -74,6 +74,48 @@
           "expr": "hikaricp_connections_pending"
         }
       ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Worker Queue Lag by Consumer (s)",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "{{kind}} lag",
+          "expr": "aanvaya_worker_queue_oldest_lag_seconds"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "outbox lag",
+          "expr": "aanvaya_outbox_oldest_lag_seconds"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Worker Pending Jobs & Processing Failures",
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "{{kind}} pending",
+          "expr": "aanvaya_worker_queue_pending"
+        },
+        {
+          "refId": "B",
+          "legendFormat": "{{kind}} failures",
+          "expr": "aanvaya_worker_queue_failures"
+        },
+        {
+          "refId": "C",
+          "legendFormat": "background dead-letter",
+          "expr": "aanvaya_background_jobs_dead_letter"
+        }
+      ]
     }
   ]
 }

@@ -81,6 +81,26 @@ docker run --rm --entrypoint promtool \
   prom/prometheus:v3.5.1 check rules /etc/prometheus/alerts.yaml
 ```
 
+### Worker Queue Lag & Investigating a Stalled Worker
+
+`WorkerQueueMetrics` exports per-consumer queue depth, oldest lag, and failure gauges to Prometheus (`/actuator/prometheus`):
+- `aanvaya_worker_queue_pending{kind}`, `aanvaya_worker_queue_oldest_lag_seconds{kind}`, `aanvaya_worker_queue_failures{kind}`
+- `aanvaya_outbox_pending`, `aanvaya_outbox_oldest_lag_seconds`
+- `aanvaya_background_jobs_pending`, `aanvaya_background_jobs_dead_letter`
+
+When `AanvayaWorkerQueueLagHigh` or `AanvayaWorkerProcessingFailures` fires:
+1. Open the **Aanvaya Reliability & p95 Latency** Grafana dashboard to identify which `kind` (`telemetry`, `changes`, `regression`, `rca`, `dependencies`) or outbox is lagging.
+2. Inspect pending/failing rows in PostgreSQL:
+   ```sql
+   SELECT deployment_id, kind, attempts, available_at, last_error
+   FROM pipeline_evidence
+   WHERE result IS NULL OR last_error IS NOT NULL
+   ORDER BY available_at ASC LIMIT 20;
+   ```
+3. Check the corresponding worker container logs and verify upstream reachability (Prometheus, Tempo, GitHub) and circuit breaker state via `GET /api/v1/system/status`.
+4. If `AanvayaOutboxLagHigh` fired, verify Kafka broker health and use `GET /api/v1/projects/{projectId}/outbox/backfill/preview` for pre-outbox deployments.
+5. For `DEAD_LETTER` background jobs, inspect `GET /api/v1/jobs?status=DEAD_LETTER` and re-enqueue fixed jobs with `POST /api/v1/jobs/{jobId}/retry`.
+
 ## 6. Testing & Verification
 
 | Suite | Command | Covers |
