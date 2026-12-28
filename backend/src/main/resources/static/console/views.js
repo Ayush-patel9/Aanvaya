@@ -289,13 +289,20 @@ export function dependencies(state, selected) {
     <div class="side-stack">
       <section class="panel graph-panel">${panelHead('Service graph', graph?.edges?.length
     ? `${graph.nodes.length} services · ${graph.edges.length} edges · ${graph.sampledTraceCount} sampled traces` : '', graph ? badge(graph.status) : '')}
-      ${state.detailLoading ? skeleton('Loading trace evidence', 'graph') : graph?.edges?.length ? '<div class="graph-scroll"><div class="graph-stage"><canvas class="graph-lines" aria-hidden="true"></canvas></div></div><div class="graph-caption">Select a service to inspect its incoming and outgoing calls.</div>'
+      ${state.detailLoading ? skeleton('Loading trace evidence', 'graph') : graph?.edges?.length ? `<div class="graph-scroll"><div class="graph-stage" role="group" aria-label="Service dependency graph"><canvas class="graph-lines" aria-hidden="true"></canvas></div></div><div class="graph-caption" id="graph-selection-status" role="status" aria-live="polite" aria-atomic="true">${escape(graphSelectionStatus(graph, state.node))}</div>`
     : state.report?.status === 'PENDING' ? `<div class="panel-body">${empty('Trace evidence is pending')}${button('Check again', 'refresh', 'reload-detail')}</div>`
       : empty(state.report ? 'No service edges available' : 'No deployments to inspect',
         graph?.reason ?? '')}
       </section>
       ${graph?.edges?.length ? `<section class="panel">${panelHead('Observed calls')}<div id="graph-calls">${graphCalls(graph, state.node)}</div></section>` : ''}
     </div>`;
+}
+export function graphSelectionStatus(graph, node) {
+  if (!graph?.edges?.length) return 'No service edges available.';
+  if (!node) return `Showing all ${num(graph.edges.length)} observed edges across ${num(graph.nodes.length)} services. Use arrow keys or click a service to filter, Escape to reset.`;
+  const incoming = graph.edges.filter(e => e.target === node).length;
+  const outgoing = graph.edges.filter(e => e.source === node).length;
+  return `Selected ${node}: ${incoming} incoming, ${outgoing} outgoing edge${incoming + outgoing === 1 ? '' : 's'}. Press Escape to show all edges.`;
 }
 export function graphCalls(graph, node) {
   const edges = graph.edges.filter(e => !node || e.source === node || e.target === node);
@@ -308,15 +315,20 @@ export function evaluation(state) {
   const total = s.candidates ?? 0;
   const reviewed = s.reviewed ?? 0;
   const unreviewed = Math.max(0, total - reviewed);
+  const periodDays = Number(state.evaluationDays ?? 0);
+  const periodLabel = periodDays ? `Last ${periodDays} days` : 'Across this project';
   const reviewable = state.deployments.filter(d => (state.summaries.get(d.id)?.candidateCount ?? 0) > 0);
-  return `${heading('Evaluation', 'Track human review of ranked root cause hypotheses.')}
+  const periodSelect = `<select id="evaluation-period" aria-label="Evaluation period">${[
+    [0, 'All time'], [7, 'Last 7 days'], [30, 'Last 30 days'], [90, 'Last 90 days'],
+  ].map(([value, label]) => `<option value="${value}" ${periodDays === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
+  return `${heading('Evaluation', 'Track human review of ranked root cause hypotheses.', periodSelect)}
     <section class="stats" aria-label="Evaluation totals">
-      ${stat('Hypotheses', num(s.candidates), 'Across this project', 'pulse')}
+      ${stat('Hypotheses', num(s.candidates), periodLabel, 'pulse')}
       ${stat('Reviewed', num(s.reviewed), `${unreviewed} awaiting review`, 'review')}
       ${stat('Review coverage', pct(s.reviewCoverage), 'Reviewed hypotheses / all hypotheses', 'stack')}
       ${stat('Top cause confirmed', pct(s.topCandidateConfirmationRate), `${s.topCandidateDecisions ?? 0} top-ranked verdicts`, 'check')}
     </section>
-    <div class="dashboard-grid"><section class="panel">${panelHead('Verdict distribution')}
+    <div class="dashboard-grid"><section class="panel">${panelHead('Verdict distribution', periodLabel)}
       <div class="panel-body">${[['Confirmed', s.confirmed], ['Rejected', s.rejected], ['Unsure', s.unsure], ['Unreviewed', unreviewed]].map(([label, value]) =>
         `<div class="evidence"><div class="inline"><span>${label}</span><strong>${num(value)}</strong></div><div class="progress"><span style="width:${total ? (value ?? 0) / total * 100 : 0}%"></span></div></div>`).join('')}</div></section>
       <section class="panel">${panelHead('Review deployments', 'Reports with candidate causes')}<div class="signal-list">

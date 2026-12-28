@@ -83,7 +83,12 @@ function startStubServer() {
           changes: { status: 'COLLECTED', files: [] },
           regression: { status: 'NO_REGRESSION_DETECTED' },
           rootCauseAnalysis: { status: 'NOT_APPLICABLE', candidates: [] },
-          dependencyGraph: { status: 'NO_DEPENDENCIES_OBSERVED', nodes: [], edges: [] },
+          dependencyGraph: {
+            status: 'COLLECTED',
+            nodes: ['checkout', 'inventory'],
+            sampledTraceCount: 2,
+            edges: [{ source: 'checkout', target: 'inventory', observedCalls: 4, traceCount: 2, traceIds: ['0123456789abcdef'] }],
+          },
         });
       }
       return send({});
@@ -155,6 +160,27 @@ async function main() {
       await nav.getByRole('link', { name: label, exact: true }).click();
       await page.getByRole('heading', { name: heading }).waitFor({ timeout: 10_000 });
     }
+
+    // Verify dependency graph keyboard selection and live-region announcement.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await nav.getByRole('link', { name: 'Dependencies', exact: true }).click();
+    const firstNode = page.locator('.graph-node').first();
+    await firstNode.waitFor({ timeout: 10_000 });
+    await firstNode.focus();
+    await page.keyboard.press('ArrowRight');
+    const secondNode = page.locator('.graph-node').nth(1);
+    assert.ok(await secondNode.evaluate(el => el === document.activeElement), 'ArrowRight should move focus to next graph node');
+    await page.keyboard.press('Enter');
+    const liveStatus = await page.locator('#graph-selection-status').textContent();
+    assert.match(liveStatus, /Selected /i);
+    await page.keyboard.press('Escape');
+    const resetStatus = await page.locator('#graph-selection-status').textContent();
+    assert.match(resetStatus, /Showing all /i);
+
+    // Verify evaluation time-window selector.
+    await nav.getByRole('link', { name: 'Evaluation', exact: true }).click();
+    await page.locator('#evaluation-period').selectOption('30');
+    await page.getByLabel('Evaluation totals').getByText('Last 30 days').waitFor({ timeout: 10_000 });
 
     // Verify mobile layout and navigation toggle.
     await page.setViewportSize({ width: 390, height: 844 });

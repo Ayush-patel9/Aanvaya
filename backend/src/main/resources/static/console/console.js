@@ -2,7 +2,7 @@ import { client } from './api.js';
 import { icon } from './icons.js';
 import { debouncedSearch } from './search.js';
 import { activityChart, dependencyGraph } from './graphics.js';
-import { pages, escape, route, overview, deployments, deploymentResults, investigations, dependencies, graphCalls, evaluation, skeleton } from './views.js';
+import { pages, escape, route, overview, deployments, deploymentResults, investigations, dependencies, graphCalls, graphSelectionStatus, evaluation, skeleton } from './views.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -12,7 +12,7 @@ const state = {
   projects: [], project: null, deployments: [], services: [], environments: [],
   summaries: new Map(), evaluation: null, history: emptyHistory(),
   api: null, authUser: null, authMode: 'password', needsBootstrap: false,
-  grafanaUrl: '', days: 7, service: '', environment: '', filter: '', queue: 'all',
+  grafanaUrl: '', days: 7, evaluationDays: 0, service: '', environment: '', filter: '', queue: 'all',
   report: null, reviews: [], advanced: null, historicalRelease: null, detailLoading: false, detailError: '', node: null, menu: false,
 };
 let workspaceRequest;
@@ -428,6 +428,8 @@ document.addEventListener('click', async event => {
     const newButton = [...app.querySelectorAll('[data-node]')].find(button => button.dataset.node === clicked);
     newButton?.focus({ preventScroll: true });
     app.querySelector('#graph-calls').innerHTML = graphCalls(state.report.dependencyGraph, state.node);
+    const status = app.querySelector('#graph-selection-status');
+    if (status) status.textContent = graphSelectionStatus(state.report.dependencyGraph, state.node);
   }
   const copy = event.target.closest('[data-copy]');
   if (copy) {
@@ -455,9 +457,27 @@ document.addEventListener('input', event => {
     quickSearch.request({ api: state.api, project: state.project.id, query, results });
   }
 });
-document.addEventListener('change', event => {
+document.addEventListener('change', async event => {
   const { id, value } = event.target;
   if (id === 'period') { state.days = Number(value); render(); document.querySelector('#period')?.focus(); }
+  if (id === 'evaluation-period' && state.api && state.project) {
+    state.evaluationDays = Number(value);
+    const range = state.evaluationDays > 0
+      ? { from: new Date(Date.now() - state.evaluationDays * 86_400_000).toISOString(), to: new Date().toISOString() }
+      : {};
+    try {
+      const api = state.api;
+      const projectId = state.project.id;
+      const stats = await api.evaluation(projectId, range);
+      if (state.api === api && state.project?.id === projectId) {
+        state.evaluation = stats;
+        render();
+        document.querySelector('#evaluation-period')?.focus();
+      }
+    } catch (error) {
+      toast(error.message);
+    }
+  }
   if (id === 'service-filter' || id === 'env-filter') {
     state[id === 'service-filter' ? 'service' : 'environment'] = value;
     requestHistory(0, true);
@@ -562,6 +582,32 @@ document.addEventListener('keydown', event => {
   } else if (event.target.id === 'quick-search' && event.key === 'Enter' && !event.isComposing) {
     const match = document.querySelector('#search-results a');
     if (match) match.click();
+  } else if (event.target.matches?.('[data-node]') && ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End', 'Escape'].includes(event.key)) {
+    const nodes = [...app.querySelectorAll('[data-node]')];
+    if (!nodes.length) return;
+    if (event.key === 'Escape') {
+      if (state.node) {
+        event.preventDefault();
+        const previous = state.node;
+        state.node = null;
+        draw();
+        const restored = [...app.querySelectorAll('[data-node]')].find(button => button.dataset.node === previous);
+        restored?.focus({ preventScroll: true });
+        const calls = app.querySelector('#graph-calls');
+        if (calls) calls.innerHTML = graphCalls(state.report.dependencyGraph, null);
+        const status = app.querySelector('#graph-selection-status');
+        if (status) status.textContent = graphSelectionStatus(state.report.dependencyGraph, null);
+      }
+      return;
+    }
+    event.preventDefault();
+    const currentIndex = nodes.indexOf(event.target);
+    let nextIndex = 0;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (currentIndex + 1) % nodes.length;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + nodes.length) % nodes.length;
+    else if (event.key === 'End') nextIndex = nodes.length - 1;
+    const nextButton = nodes[nextIndex];
+    nextButton?.focus({ preventScroll: matchMedia('(prefers-reduced-motion: reduce)').matches });
   } else if (event.key === 'Escape' && state.menu && !dialog.open) {
     actions.menu();
   }

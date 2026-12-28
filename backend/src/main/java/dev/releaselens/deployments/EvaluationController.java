@@ -1,5 +1,6 @@
 package dev.releaselens.deployments;
 
+import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -10,6 +11,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -68,7 +70,11 @@ class EvaluationController {
     }
 
     @GetMapping("/evaluation")
-    Summary summary(@PathVariable UUID projectId) {
+    Summary summary(
+            @PathVariable UUID projectId,
+            @RequestParam(required = false) OffsetDateTime from,
+            @RequestParam(required = false) OffsetDateTime to) {
+        validateRange(from, to);
         return jdbc.sql("""
                 WITH candidates AS (
                     SELECT i.deployment_id, c.rank
@@ -76,6 +82,8 @@ class EvaluationController {
                     CROSS JOIN LATERAL jsonb_array_elements(i.report #> '{rootCauseAnalysis,candidates}')
                         WITH ORDINALITY AS c(candidate, rank)
                     WHERE d.project_id = :project
+                      AND d.deployed_at >= COALESCE(:from, '-infinity'::timestamptz)
+                      AND d.deployed_at <= COALESCE(:to, 'infinity'::timestamptz)
                 )
                 SELECT count(DISTINCT c.deployment_id) AS investigations_with_candidates,
                        count(*) AS candidates, count(e.verdict) AS reviewed,
@@ -91,6 +99,16 @@ class EvaluationController {
                            AS top_candidate_confirmation_rate
                 FROM candidates c LEFT JOIN investigation_evaluations e
                   ON e.deployment_id = c.deployment_id AND e.candidate_rank = c.rank
-                """).param("project", projectId).query(Summary.class).single();
+                """)
+                .param("project", projectId)
+                .param("from", from, Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("to", to, Types.TIMESTAMP_WITH_TIMEZONE)
+                .query(Summary.class).single();
+    }
+
+    static void validateRange(OffsetDateTime from, OffsetDateTime to) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' must not be after 'to'");
+        }
     }
 }
