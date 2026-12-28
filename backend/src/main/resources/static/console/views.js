@@ -33,6 +33,12 @@ const button = (text, glyph, action, primary = false) =>
   `<button class="btn ${primary ? 'primary' : ''}" type="button" data-action="${action}">${icon(glyph, 15)}${escape(text)}</button>`;
 const empty = (title, description = '') =>
   `<div class="empty"><strong>${escape(title)}</strong>${escape(description)}</div>`;
+export function skeleton(label, kind = 'rows') {
+  return `<div class="skeleton skeleton-${kind}" role="status">
+    <span class="sr-only">${escape(label)}</span>
+    <div class="skeleton-lines" aria-hidden="true"><i></i><i></i><i></i></div>
+  </div>`;
+}
 const panelHead = (title, note = '', action = '') =>
   `<header class="panel-head"><div><h2>${escape(title)}</h2>${note ? `<p>${escape(note)}</p>` : ''}</div>${action}</header>`;
 const heading = (title, support, action = '') =>
@@ -126,19 +132,21 @@ export function deployments(state) {
     <div class="toolbar"><label class="filter-field">${icon('search', 17)}<input id="release-filter" class="field" type="search" aria-label="Search deployments" maxlength="150" placeholder="Search deployments" value="${escape(state.filter)}"></label>
       <select id="service-filter" aria-label="Service filter">${options(state.services, state.service, 'All services')}</select>
       <select id="env-filter" aria-label="Environment filter">${options(state.environments, state.environment, 'All environments')}</select></div>
-    <div id="release-results" aria-live="polite" aria-busy="${state.history.loading}">${deploymentResults(state)}</div></section>`;
+    <div id="release-results" class="results-slot" aria-live="polite" aria-busy="${state.history.loading}">${deploymentResults(state)}</div></section>`;
 }
 export function deploymentResults(state) {
   const { items, offset, more, loading, error } = state.history;
-  if (loading) return empty('Searching deployments…');
+  if (loading && !items.length) return skeleton('Loading deployments');
   if (error) return `<div class="panel-body"><p class="notice" role="alert">${escape(error)}</p>${button('Retry search', 'refresh', 'history-retry')}</div>`;
+  const filtered = state.filter || state.service || state.environment;
   const body = items.length ? releaseTable(state, items)
-    : empty('No deployments found', state.filter || state.service || state.environment
-      ? 'Try a different search or filter.' : 'Report a successful rollout to start the deployment history.');
+    : filtered ? `<div class="empty"><strong>No matching deployments</strong><p>Try a different search or filter.</p>
+        ${button('Clear filters', 'close', 'history-clear')}</div>`
+      : empty('No deployments found', 'Report a successful rollout to start the deployment history.');
   if (!offset && !more) return body;
   return `${body}<div class="table-footer pager">
     <span>${items.length ? `${num(offset + 1)}–${num(offset + items.length)}` : 'No results on this page'}</span>
-    <nav class="inline" aria-label="Deployment pages">${offset ? button('Previous', 'left', 'history-previous') : ''}
+    <nav class="inline" aria-label="Deployment pages" ${loading ? 'inert' : ''}>${offset ? button('Previous', 'left', 'history-previous') : ''}
       ${more ? button('Next', 'right', 'history-next') : ''}</nav></div>`;
 }
 
@@ -167,12 +175,12 @@ const traceLinks = (ids = [], base) => ids.length ? `<div class="trace-list">${i
   return `${url ? `<a class="btn" href="${escape(url)}" target="_blank" rel="noopener noreferrer">Open trace ${icon('external', 13)}</a>` : ''}
     <button type="button" class="btn mono" data-copy="${escape(id)}" title="Copy trace ID ${escape(id)}">${icon('copy', 12)}${escape(id.slice(0, 10))}…</button>`;
 }).join('')}</div>` : '';
-const reviewForm = (rank, review) => `<form class="review-form" data-review="${rank}">
-  <select name="verdict" aria-label="Verdict for hypothesis ${rank}" required>
+const reviewForm = (rank, review, pending) => `<form class="review-form" data-review="${rank}">
+  <select name="verdict" ${pending ? 'disabled' : ''} aria-label="Verdict for hypothesis ${rank}" required>
     <option value="">Verdict</option>${['CONFIRMED', 'REJECTED', 'UNSURE'].map(verdict =>
     `<option value="${verdict}" ${verdict === review?.verdict ? 'selected' : ''}>${known[verdict][0]}</option>`).join('')}
-  </select><input class="field" name="note" maxlength="2000" placeholder="Optional note…" aria-label="Review note" value="${escape(review?.note)}">
-  <button type="submit" class="btn">Save review</button></form>`;
+  </select><input class="field" name="note" ${pending ? 'disabled' : ''} maxlength="2000" placeholder="Optional note…" aria-label="Review note" value="${escape(review?.note)}">
+  <button type="submit" class="btn" ${pending ? 'disabled' : ''}>${pending ? 'Saving…' : 'Save review'}</button></form>`;
 
 function advancedEvidence(state) {
   const advanced = state.advanced;
@@ -198,8 +206,8 @@ function advancedEvidence(state) {
 
 function investigationDetail(state, selected) {
   if (state.detailError) return `<div class="panel-body"><div class="notice">${escape(state.detailError)}</div>${button('Retry', 'refresh', 'reload-detail')}</div>`;
-  if (!selected) return empty('Select a deployment', 'Investigation evidence will appear here.');
-  if (!state.report) return empty('Loading evidence…');
+  if (!selected && !state.detailLoading) return empty('Select a deployment', 'Choose a release to inspect its investigation.');
+  if (!state.report) return skeleton('Loading investigation evidence', 'detail');
   const { report } = state;
   if (report.status === 'PENDING') return `<div class="panel-body">
     ${empty(report.overdue ? 'Investigation overdue' : 'Analysis in progress', ({ OUTBOX: 'Waiting for Kafka publication', KAFKA_CONSUMER: 'Waiting for the Kafka consumer',
@@ -244,7 +252,7 @@ function investigationDetail(state, selected) {
         ${candidates.length ? candidates.map((candidate, index) => `<div class="evidence">
           <h3>${index + 1}. ${escape(candidate.operation)}</h3>
           <small>${num(candidate.releaseTraceCount)} matching release traces · ${num(candidate.baselineTraceCount)} in baseline · ${escape(candidate.signal?.replaceAll('_', ' ').toLowerCase())}</small>
-          ${traceLinks(candidate.releaseTraceIds, state.api && state.grafanaUrl)}${reviewForm(index + 1, state.reviews.find(r => r.candidateRank === index + 1))}
+          ${traceLinks(candidate.releaseTraceIds, state.api && state.grafanaUrl)}${reviewForm(index + 1, state.reviews.find(r => r.candidateRank === index + 1), state.pendingReviewRanks?.has(index + 1))}
         </div>`).join('') : `<p class="muted">No ranked causes for this deployment.</p>`}</section>
       <section class="evidence"><div class="inline"><h3>Changed files</h3>
         ${badge(report.changes?.status)}
@@ -264,9 +272,9 @@ export function investigations(state, selected) {
       <button class="btn ${state.queue === 'regressions' ? 'active' : ''}" data-queue="regressions">Regressions</button></div>
       <div class="queue">${queue.length ? queue.map(d => `<a class="queue-link ${d.id === selected?.id ? 'selected' : ''}" href="${route('investigations', d.id)}">
         <span class="service-icon">${icon('deploy', 14)}</span><span><strong>${escape(d.serviceKey)}</strong><small>${escape(d.version)} · ${escape(d.environmentKey)}</small></span>
-        ${badge(deploymentStatus(state, d))}</a>`).join('') : empty('No matching releases')}</div></section>
+        ${badge(deploymentStatus(state, d))}</a>`).join('') : empty('No matching releases', state.deployments.length ? 'Switch to All to see every recent deployment.' : 'Report a deployment to start collecting investigation evidence.')}</div></section>
       <section class="panel">${panelHead(selected?.serviceKey ?? 'Investigation', selected ? `${selected.version} · ${date(selected.deployedAt)}` : '', selected ? badge(deploymentStatus(state, selected)) : '')}
-      ${investigationDetail(state, selected)}</section></div>`;
+      <div class="investigation-slot" aria-busy="${Boolean(state.detailLoading)}">${investigationDetail(state, selected)}</div></section></div>`;
 }
 
 export function dependencies(state, selected) {
@@ -280,9 +288,9 @@ export function dependencies(state, selected) {
     <div class="side-stack">
       <section class="panel graph-panel">${panelHead('Service graph', graph?.edges?.length
     ? `${graph.nodes.length} services · ${graph.edges.length} edges · ${graph.sampledTraceCount} sampled traces` : '', graph ? badge(graph.status) : '')}
-      ${graph?.edges?.length ? '<div class="graph-scroll"><div class="graph-stage"><canvas class="graph-lines" aria-hidden="true"></canvas></div></div><div class="graph-caption">Select a service to inspect its incoming and outgoing calls.</div>'
+      ${state.detailLoading ? skeleton('Loading trace evidence', 'graph') : graph?.edges?.length ? '<div class="graph-scroll"><div class="graph-stage"><canvas class="graph-lines" aria-hidden="true"></canvas></div></div><div class="graph-caption">Select a service to inspect its incoming and outgoing calls.</div>'
     : state.report?.status === 'PENDING' ? `<div class="panel-body">${empty('Trace evidence is pending')}${button('Check again', 'refresh', 'reload-detail')}</div>`
-      : empty(state.report ? 'No service edges available' : selected ? 'Loading trace evidence…' : 'No deployments to inspect',
+      : empty(state.report ? 'No service edges available' : 'No deployments to inspect',
         graph?.reason ?? '')}
       </section>
       ${graph?.edges?.length ? `<section class="panel">${panelHead('Observed calls')}<div id="graph-calls">${graphCalls(graph, state.node)}</div></section>` : ''}
@@ -311,6 +319,6 @@ export function evaluation(state) {
       <div class="panel-body">${[['Confirmed', s.confirmed], ['Rejected', s.rejected], ['Unsure', s.unsure], ['Unreviewed', unreviewed]].map(([label, value]) =>
         `<div class="evidence"><div class="inline"><span>${label}</span><strong>${num(value)}</strong></div><div class="progress"><span style="width:${total ? (value ?? 0) / total * 100 : 0}%"></span></div></div>`).join('')}</div></section>
       <section class="panel">${panelHead('Review deployments', 'Reports with candidate causes')}<div class="signal-list">
-        ${reviewable.length ? reviewable.slice(0, 12).map(d => `<a class="signal" href="${route('investigations', d.id)}"><span class="service-icon">${icon('review', 15)}</span><div><strong>${escape(d.serviceKey)}</strong><small>${escape(d.version)}</small></div><small>${state.summaries.get(d.id).candidateCount} candidates</small>${icon('right', 14)}</a>`).join('') : empty('No reviewable hypotheses')}
+        ${reviewable.length ? reviewable.slice(0, 12).map(d => `<a class="signal" href="${route('investigations', d.id)}"><span class="service-icon">${icon('review', 15)}</span><div><strong>${escape(d.serviceKey)}</strong><small>${escape(d.version)}</small></div><small>${state.summaries.get(d.id).candidateCount} candidates</small>${icon('right', 14)}</a>`).join('') : empty('No reviewable hypotheses', 'Ranked hypotheses will appear here when an investigation has trace evidence to review.')}
       </div></section></div>`;
 }
