@@ -144,6 +144,7 @@ async function main() {
       'Expected real deployment data on overview');
 
     // Navigate across all 5 console pages.
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
     for (const [label, heading] of [
       ['Deployments', 'Deployments'],
       ['Investigations', 'Investigations'],
@@ -151,7 +152,7 @@ async function main() {
       ['Evaluation', 'Evaluation'],
       ['Overview', 'Release overview'],
     ]) {
-      await page.getByRole('link', { name: label, exact: true }).click();
+      await nav.getByRole('link', { name: label, exact: true }).click();
       await page.getByRole('heading', { name: heading }).waitFor({ timeout: 10_000 });
     }
 
