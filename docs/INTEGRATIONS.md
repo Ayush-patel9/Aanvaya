@@ -81,3 +81,21 @@ docker compose -f compose.yaml -f compose.observability.yaml -f compose.edge.yam
 ```
 
 Envoy negotiates Brotli when a client sends `Accept-Encoding: br` and the GET response has a compressible content type. Other clients can use the identity response. The proxy skips small fixed-length responses, WebP assets, and write responses such as newly issued credentials. Put the public HTTPS ingress in front of this loopback listener for GitHub deliveries. [Envoy HTTP compression](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/compressor_filter.html)
+
+## End-to-end live deployment validation
+
+To validate [Issue #1](https://github.com/Ayush-patel9/Aanvaya/issues/1) against a real GitHub deployment:
+
+1. Expose the API behind a reachable HTTPS endpoint (for example, your TLS ingress or tunnel in front of `compose.edge.yaml`).
+2. Store `RELEASELENS_INGESTION_TOKEN` as a repository secret and call `.github/workflows/report-deployment.yml` with your HTTPS `base_url`, `project_id`, `service_key`, `environment_key`, `rollout_id`, `version`, `commit_sha`, and `deployed_at`.
+3. After the workflow completes, run the validation helper to confirm attribute alignment across the release record, telemetry, and Tempo trace evidence and generate Markdown links for Issue #1:
+
+```sh
+python3 scripts/validate-live-deployment.py \
+  --base-url https://aanvaya.example.com \
+  --project-id "$PROJECT_ID" \
+  --token "$RELEASELENS_ADMIN_TOKEN" \
+  --service-key checkout \
+  --environment-key production \
+  --version v1.2.3
+```
