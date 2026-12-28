@@ -25,7 +25,12 @@ Java workers compare before-and-after metrics and rank suspicious trace operatio
 
 | Guide | Use it to |
 | --- | --- |
+| [Documentation index](docs/README.md) | Browse every guide by task |
+| [Repository architecture](docs/ARCHITECTURE.md) | Explore the directory layout, Java packages, Flyway migrations (`V1`–`V14`), and Compose overlays |
 | [System design](docs/HLD.md) | Understand service boundaries, data ownership, and deployment intake |
+| [Security guide](docs/SECURITY.md) | Configure Argon2id passwords, server-managed API keys, RBAC, rate limiting, and secure cookies |
+| [Scalability guide](docs/SCALABILITY.md) | Scale horizontally behind Envoy, use the job queue, circuit breakers, and `Idempotency-Key` |
+| [Reliability guide](docs/RELIABILITY.md) | Run automated backups, structured logs, timeouts, auto-rollbacks, and p95 monitoring |
 | [GitHub and observability](docs/INTEGRATIONS.md) | Configure webhooks, CI reporting, credentials, and application telemetry |
 | [Kafka event contract](docs/KAFKA.md) | Understand outbox delivery, replay, and event fields |
 | [Investigation pipeline](docs/PIPELINE.md) | Run the workers, troubleshoot evidence, and enable [LangGraph briefs](docs/PIPELINE.md#langgraph-brief-pipeline) |
@@ -121,7 +126,17 @@ Use `Authorization: Bearer <token>` and send JSON for requests with a body. The 
 | `GET /api/v1/projects/{projectId}/investigations` | Admin | Lists deployment investigation summaries in rollout order |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation` | Admin | Returns investigation evidence or its processing status |
 | `GET /api/v1/projects/{projectId}/deployments/{deploymentId}/investigation/advanced` | Admin | Returns the Kafka receipt, confirmed historical incidents, and any saved brief or issue |
-| `GET / PUT / DELETE /api/v1/projects/{projectId}/regression-rules` | Admin | Reads, replaces, or resets project regression thresholds |
+| `GET / PUT / DELETE /api/v1/projects/{projectId}/regression-rules` | Admin / Operator | Reads, replaces, or resets project regression thresholds |
+| `GET /api/v1/auth/bootstrap-status`, `POST /api/v1/auth/bootstrap`, `POST /api/v1/auth/login` | Public | Checks initialization, creates initial Argon2id `ADMIN` user, or signs in with secure `HttpOnly` cookie |
+| `GET /api/v1/auth/me`, `PUT /api/v1/auth/password`, `POST /api/v1/auth/logout` | Authenticated | Reads current profile, changes password, or revokes session |
+| `POST / GET / DELETE /api/v1/api-keys` | Authenticated | Creates (secret shown once), lists, or revokes server-managed `anv_...` API keys |
+| `POST / GET / PATCH / DELETE /api/v1/users` | Admin | Manages user accounts, roles (`ADMIN`, `OPERATOR`, `VIEWER`), and enabled status |
+| `POST / GET /api/v1/jobs`, `GET /api/v1/jobs/stats`, `POST /api/v1/jobs/{jobId}/retry` | Authenticated / Operator | Enqueues, inspects, and retries durable background jobs |
+| `GET /api/v1/system/status` | Authenticated | Reports `instanceId`, `stateless`, circuit breaker states, job queue stats, and live p50/p95/p99 latency |
+| `PUT / GET /api/v1/projects/{projectId}/rollback-policies`, `GET .../rollback-events` | Admin / Operator | Configures and audits auto-rollback policies and decisions |
+| `POST /api/v1/projects/{projectId}/deployments/{deploymentId}/rollback/evaluate` | Admin / Operator | Evaluates observed error rate and p95 latency against the rollback policy |
+
+Send `Authorization: Bearer <token>`, `X-API-Key: <anv_key>`, or a session cookie (with `X-XSRF-TOKEN` on state-changing requests). See the [security guide](docs/SECURITY.md) for the RBAC matrix and rate-limit tiers, and the [scalability guide](docs/SCALABILITY.md) for `Idempotency-Key` support.
 
 Catalog, deployment, and investigation summary lists accept `limit` from 1 to 100 and a nonnegative `offset`. The defaults are 50 items and offset 0, with 100 items for investigation summaries. The array response includes `X-Has-More: true` when another page exists. Advance `offset` by `limit` to request that page. Deployment search matches `q` anywhere in a service key, environment key, version, or commit SHA and is case-insensitive. Key fields accept lowercase letters, digits, and hyphens separating segments. A repository uses GitHub's `owner/name` format.
 
@@ -155,7 +170,7 @@ The intake endpoint accepts the JSON contract above. A GitHub-hosted runner woul
 
 ## Release console
 
-Open [localhost:8080](http://localhost:8080) after starting the API, or use the configured `RELEASELENS_PORT`. Enter the same administrator token used for the project endpoints and select **Connect workspace**. The console serves its assets and calls the API on the same origin. It keeps the token in memory until disconnect or reload.
+Open [localhost:8080](http://localhost:8080) after starting the API, or use the configured `RELEASELENS_PORT`. Sign in with an Argon2id username and password (or create the initial administrator account on first run), which establishes an `HttpOnly` session cookie with CSRF protection. You can also toggle to **Use API key or token instead** to connect with a server-managed `anv_...` API key or administrator token. The console serves its assets and calls the API on the same origin.
 
 The console shows deployments, investigations, and evaluation results for the connected project. Use `⌘ K` or `Ctrl K` to find a screen or release. The [pipeline guide](docs/PIPELINE.md) covers the data collected by each worker and how to configure advanced investigations.
 
