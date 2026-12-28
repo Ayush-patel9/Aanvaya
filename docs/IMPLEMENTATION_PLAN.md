@@ -84,8 +84,8 @@ A disposable Compose stack processed two releases through Kafka. The first produ
 - [x] Add RCA candidate review and project evaluation metrics.
 - [x] Provision Grafana data sources and include observed service dependencies in investigations.
 - [ ] Backfill deployments recorded before the outbox migration. [Issue #3](https://github.com/Ayush-patel9/Aanvaya/issues/3)
-- [ ] Define operator identities and project roles. [Issue #4](https://github.com/Ayush-patel9/Aanvaya/issues/4)
-- [ ] Define TLS termination, backup/restore, and production ingress limits before an external rollout.
+- [x] Define operator identities and roles (`ADMIN`, `OPERATOR`, `VIEWER`, `METRICS`). [Issue #4](https://github.com/Ayush-patel9/Aanvaya/issues/4)
+- [ ] Define TLS termination and production ingress limits before an external rollout.
 
 
 ## 9. Release console and advanced investigations
@@ -97,3 +97,9 @@ A disposable Compose stack processed two releases through Kafka. The first produ
 - [x] Publish separate API and pipeline packages in versioned GitHub releases.
 
 See the [investigation and operator guide](PIPELINE.md) for configuration and troubleshooting.
+
+## 10. Security, scalability, and reliability
+
+- [x] Add Argon2id password authentication, server-managed API keys, RBAC, Redis-backed rate limiting, secure `HttpOnly` cookies, CSRF protection, and security headers. See [SECURITY.md](SECURITY.md).
+- [x] Add horizontal scaling overlay (`compose.scale.yaml`), stateless instance tracking, Envoy load balancing with active health checks and outlier detection, durable background job queue (`background_jobs`), 3-state circuit breakers, and HTTP `Idempotency-Key` support. See [SCALABILITY.md](SCALABILITY.md).
+- [x] Add automated PostgreSQL backups and checksum-verified restore (`compose.backup.yaml`), structured JSON logging with sanitized `X-Request-Id`, layered API/DB timeouts, auto-rollback policies and signed webhook dispatcher, p95 latency tracking with Prometheus alerts and Grafana dashboard, and integration tests. See [RELIABILITY.md](RELIABILITY.md).
