@@ -79,17 +79,26 @@ test('overview and status tolerate missing investigation summaries', () => {
 
 test('overview shows daily counts and excludes deployments beyond its calendar window', () => {
   const state = workspace();
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
   state.deployments = [
-    { id: 'today', serviceKey: 'checkout', version: 'v1', deployedAt: new Date().toISOString() },
-    { id: 'tomorrow', serviceKey: 'checkout', version: 'v2', deployedAt: tomorrow.toISOString() },
+    { id: 'today', serviceKey: 'checkout', version: 'v1', deployedAt: '2026-01-15T12:00:00' },
+    { id: 'tomorrow', serviceKey: 'checkout', version: 'v2', deployedAt: '2026-01-16T12:00:00' },
   ];
-  state.summaries = new Map([['today', { regressionStatus: 'REGRESSION_DETECTED' }]]);
+  state.activity = {
+    today: '2026-01-15',
+    days: [
+      { day: '2026-01-07', deployments: 20, regressions: 0, investigated: 9, services: ['payments'] },
+      { day: '2026-01-14', deployments: 3, regressions: 0, investigated: 1, services: ['checkout'] },
+      { day: '2026-01-15', deployments: 101, regressions: 8, investigated: 95, services: ['checkout', 'inventory'] },
+    ],
+    regressions: [state.deployments[0]],
+  };
   const html = overview(state);
   assert.match(html, /<summary>Daily deployment counts<\/summary>/);
   assert.equal((html.match(/<th scope="row">/g) ?? []).length, 7);
-  assert.match(html, /<td>1<\/td>\s*<td>1<\/td>/);
+  assert.match(html, /<td>101<\/td>\s*<td>8<\/td>/);
+  assert.match(html, /Deployments<\/div><strong>104<\/strong>/);
+  assert.match(html, /Investigated<\/div><strong>96<\/strong>/);
+  assert.match(html, /Services deployed<\/div><strong>2<\/strong>/);
   assert.doesNotMatch(html, /investigations\/tomorrow/);
 });
 

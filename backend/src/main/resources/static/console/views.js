@@ -10,7 +10,9 @@ export const pages = {
 
 export const escape = value => String(value ?? '').replace(/[&<>"']/g, letter =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[letter]);
-export const route = (page, id) => '#/' + page + (id ? '/' + encodeURIComponent(id) : '');
+export const route = (page, id, projectId) => '#/' + page
+  + (id ? '/' + encodeURIComponent(id) : '')
+  + (projectId ? '?project=' + encodeURIComponent(projectId) : '');
 export const num = value => value == null ? '—' : Intl.NumberFormat().format(value);
 export const pct = value => value == null ? '—' : `${(value * 100).toFixed(1)}%`;
 const millis = value => value == null ? '—' : `${Math.round(value * 1000)} ms`;
@@ -52,17 +54,17 @@ export const deploymentStatus = (state, deployment) => {
 function releaseTable(state, releases) {
   return `<div class="table-scroll"><table><thead><tr><th scope="col">Service</th><th scope="col">Release</th><th scope="col">Environment</th><th scope="col">Investigation</th><th scope="col">Deployed</th><th scope="col"><span class="sr-only">Details</span></th></tr></thead><tbody>
     ${releases.map(deployment => `<tr>
-      <td><a class="row-link" href="${route('investigations', deployment.id)}"><span class="service-icon">${icon('deploy', 15)}</span>${escape(deployment.serviceKey)}</a></td>
+      <td><a class="row-link" href="${route('investigations', deployment.id, state.project?.id)}"><span class="service-icon">${icon('deploy', 15)}</span>${escape(deployment.serviceKey)}</a></td>
       <td class="mono">${escape(deployment.version)} <small>${escape(deployment.commitSha?.slice(0, 7))}</small></td>
       <td><span class="environment">${escape(deployment.environmentKey)}</span></td>
       <td>${badge(deploymentStatus(state, deployment))}</td>
       <td class="muted numeric">${escape(date(deployment.deployedAt))}</td>
-      <td><a class="btn ghost icon-btn" href="${route('investigations', deployment.id)}" aria-label="Inspect ${escape(deployment.version)}">${icon('right', 15)}</a></td></tr>`).join('')}
+      <td><a class="btn ghost icon-btn" href="${route('investigations', deployment.id, state.project?.id)}" aria-label="Inspect ${escape(deployment.version)}">${icon('right', 15)}</a></td></tr>`).join('')}
     </tbody></table></div>`;
 }
 
 export function releaseActivity(state) {
-  const today = new Date();
+  const today = state.activity?.today ? new Date(state.activity.today + 'T00:00:00') : new Date();
   const days = Array.from({ length: state.days }, (_, index) => {
     const date = new Date(today);
     date.setDate(today.getDate() - (state.days - 1 - index));
@@ -70,19 +72,20 @@ export function releaseActivity(state) {
     return { date, deployments: 0, regressions: 0 };
   });
   const byDay = new Map(days.map(day => [day.date.toDateString(), day]));
-  const recent = [];
-  const regressions = [];
-  for (const deployment of state.deployments) {
-    const day = byDay.get(new Date(deployment.deployedAt).toDateString());
+  const totals = { deployments: 0, regressions: 0, investigated: 0, services: new Set() };
+  for (const activity of state.activity?.days ?? []) {
+    const day = byDay.get(new Date(activity.day + 'T00:00:00').toDateString());
     if (!day) continue;
-    day.deployments++;
-    recent.push(deployment);
-    if (deploymentStatus(state, deployment) === 'REGRESSION_DETECTED') {
-      day.regressions++;
-      regressions.push(deployment);
-    }
+    day.deployments = activity.deployments;
+    day.regressions = activity.regressions;
+    totals.deployments += activity.deployments;
+    totals.regressions += activity.regressions;
+    totals.investigated += activity.investigated;
+    for (const service of activity.services) totals.services.add(service);
   }
-  return { days, recent, regressions };
+  const inPeriod = deployment => byDay.has(new Date(deployment.deployedAt).toDateString());
+  return { days, totals, recent: state.deployments.filter(inPeriod),
+    regressions: (state.activity?.regressions ?? []).filter(inPeriod) };
 }
 
 function dailyCounts(days) {
@@ -96,31 +99,29 @@ function dailyCounts(days) {
 }
 
 export function overview(state) {
-  const { days, recent, regressions } = releaseActivity(state);
-  const finished = recent.filter(d => ['COMPLETE', 'PARTIAL'].includes(state.summaries.get(d.id)?.status));
-  const services = new Set(recent.map(d => d.serviceKey));
+  const { days, totals, recent, regressions } = releaseActivity(state);
   const windowSelect = `<label class="inline"><span class="sr-only">Time period</span><select id="period"><option value="7" ${state.days === 7 ? 'selected' : ''}>Last 7 days</option><option value="14" ${state.days === 14 ? 'selected' : ''}>Last 14 days</option><option value="30" ${state.days === 30 ? 'selected' : ''}>Last 30 days</option></select></label>`;
   return `${heading('Release overview', 'Deployments, regressions, and investigation reports for this project.', windowSelect)}
     <section class="stats" aria-label="Release totals">
-      ${stat('Deployments', num(recent.length), `Last ${state.days} days`, 'deploy')}
-      ${stat('Regressions', num(regressions.length), 'Detected after rollout', 'warning', regressions.length > 0)}
-      ${stat('Investigated', num(finished.length), 'Reports with terminal evidence', 'pulse')}
-      ${stat('Services deployed', num(services.size), 'Unique services in this period', 'stack')}
+      ${stat('Deployments', num(totals.deployments), `Last ${state.days} days`, 'deploy')}
+      ${stat('Regressions', num(totals.regressions), 'Detected after rollout', 'warning', totals.regressions > 0)}
+      ${stat('Investigated', num(totals.investigated), 'Reports with terminal evidence', 'pulse')}
+      ${stat('Services deployed', num(totals.services.size), 'Unique services in this period', 'stack')}
     </section>
     <div class="dashboard-grid">
       <section class="panel activity-panel">
-        ${panelHead('Deployment activity', 'Daily counts from the latest 100 deployments', '<div class="legend"><span><i class="dot deploy-dot"></i> Deployments</span><span><i class="dot regression-dot"></i> Regressions</span></div>')}
+        ${panelHead('Deployment activity', 'Daily counts for this period', '<div class="legend"><span><i class="dot deploy-dot"></i> Deployments</span><span><i class="dot regression-dot"></i> Regressions</span></div>')}
         <div class="chart-wrap" aria-hidden="true"><canvas class="chart"></canvas><div class="chart-tooltip"></div></div>
         ${dailyCounts(days)}
       </section>
-      <section class="panel attention-panel">${panelHead('Needs attention', '', `<a class="btn ghost" href="${route('investigations')}">${icon('arrow', 16)}<span class="sr-only">Investigations</span></a>`)}
-        <div class="signal-list">${regressions.length ? regressions.slice(0, 4).map(d => `<a class="signal" href="${route('investigations', d.id)}">
+      <section class="panel attention-panel">${panelHead('Needs attention', '', `<a class="btn ghost" href="${route('investigations', null, state.project?.id)}">${icon('arrow', 16)}<span class="sr-only">Investigations</span></a>`)}
+        <div class="signal-list">${regressions.length ? regressions.slice(0, 4).map(d => `<a class="signal" href="${route('investigations', d.id, state.project?.id)}">
           <span class="service-icon alert">${icon('warning', 15)}</span><div><strong>${escape(d.serviceKey)}</strong>
           <small>${escape(d.version)} · ${escape(d.environmentKey)}</small></div>${badge('REGRESSION_DETECTED')}</a>`).join('')
-          : empty(recent.length ? 'No regressions flagged' : 'No deployments in this period')}</div>
+          : empty(totals.deployments ? 'No regressions flagged' : 'No deployments in this period')}</div>
       </section>
     </div>
-    <section class="panel">${panelHead('Recent deployments', '', `<a class="btn" href="${route('deployments')}">View deployments ${icon('arrow', 14)}</a>`)}
+    <section class="panel">${panelHead('Recent deployments', '', `<a class="btn" href="${route('deployments', null, state.project?.id)}">View deployments ${icon('arrow', 14)}</a>`)}
       ${recent.length ? releaseTable(state, recent.slice(0, 5)) : empty('No recent deployments', 'Successful rollouts appear here once they are reported.')}</section>`;
 }
 
@@ -182,14 +183,14 @@ const reviewForm = (rank, review, pending) => `<form class="review-form" data-re
   </select><input class="field" name="note" ${pending ? 'disabled' : ''} maxlength="2000" placeholder="Optional note…" aria-label="Review note" value="${escape(review?.note)}">
   <button type="submit" class="btn" ${pending ? 'disabled' : ''}>${pending ? 'Saving…' : 'Save review'}</button></form>`;
 
-function advancedEvidence(state) {
+export function advancedEvidence(state) {
   const advanced = state.advanced;
   if (!advanced) return '';
   const issue = advanced.issue;
   return `<section class="evidence">
     <h3>Similar past incidents</h3>
     ${advanced.historicalIncidents.length ? `<ul class="files">${advanced.historicalIncidents.map(incident =>
-      `<li><a class="row-link" href="${route('investigations', incident.deploymentId)}">${escape(incident.version)}</a>
+      `<li><a class="row-link" href="${route('investigations', incident.deploymentId, state.project?.id)}">${escape(incident.version)}</a>
       · ${escape(incident.operation)} · ${escape(date(incident.deployedAt))}</li>`).join('')}</ul>`
       : '<p class="muted">No earlier confirmed incidents for this service and environment.</p>'}
   </section>
@@ -260,8 +261,8 @@ function investigationDetail(state, selected) {
         ${comparison?.startsWith('https://github.com/') ? `<a class="btn ghost" href="${escape(comparison)}" target="_blank" rel="noopener noreferrer">Compare commits ${icon('external', 13)}</a>` : ''}</div>
         ${report.changes?.reason ? `<p class="muted">${escape(report.changes.reason)}</p>` : ''}
         ${report.changes?.files?.length ? `<ul class="files mono">${report.changes.files.map(f => `<li>${escape(f.path)}</li>`).join('')}</ul>` : '<p class="muted">No changed files in the report.</p>'}</section>
-      ${advancedEvidence(state)}
-      <a class="btn" href="${route('dependencies', selected.id)}">${icon('graph', 15)} View dependencies</a>
+      <div id="advanced-evidence">${advancedEvidence(state)}</div>
+      <a class="btn" href="${route('dependencies', selected.id, state.project?.id)}">${icon('graph', 15)} View dependencies</a>
     </div>`;
 }
 
@@ -271,7 +272,7 @@ export function investigations(state, selected) {
     <div class="detail-grid"><section class="panel">${panelHead('Deployments', `${queue.length} in this view`)}
       <div class="segment"><button class="btn ${state.queue === 'all' ? 'active' : ''}" data-queue="all">All</button>
       <button class="btn ${state.queue === 'regressions' ? 'active' : ''}" data-queue="regressions">Regressions</button></div>
-      <div class="queue">${queue.length ? queue.map(d => `<a class="queue-link ${d.id === selected?.id ? 'selected' : ''}" href="${route('investigations', d.id)}">
+      <div class="queue">${queue.length ? queue.map(d => `<a class="queue-link ${d.id === selected?.id ? 'selected' : ''}" href="${route('investigations', d.id, state.project?.id)}">
         <span class="service-icon">${icon('deploy', 14)}</span><span><strong>${escape(d.serviceKey)}</strong><small>${escape(d.version)} · ${escape(d.environmentKey)}</small></span>
         ${badge(deploymentStatus(state, d))}</a>`).join('') : empty('No matching releases', state.deployments.length ? 'Switch to All to see every recent deployment.' : 'Report a deployment to start collecting investigation evidence.')}</div></section>
       <section class="panel">${panelHead(selected?.serviceKey ?? 'Investigation', selected ? `${selected.version} · ${date(selected.deployedAt)}` : '', selected ? badge(deploymentStatus(state, selected)) : '')}
@@ -317,11 +318,21 @@ export function evaluation(state) {
   const unreviewed = Math.max(0, total - reviewed);
   const periodDays = Number(state.evaluationDays ?? 0);
   const periodLabel = periodDays ? `Last ${periodDays} days` : 'Across this project';
-  const reviewable = state.deployments.filter(d => (state.summaries.get(d.id)?.candidateCount ?? 0) > 0);
+  const from = Date.parse(state.evaluationRange?.from ?? '');
+  const to = Date.parse(state.evaluationRange?.to ?? '');
+  const reviewable = state.deployments.filter(d => {
+    const deployed = Date.parse(d.deployedAt);
+    return (state.summaries.get(d.id)?.candidateCount ?? 0) > 0
+      && (Number.isNaN(from) || (deployed >= from && deployed <= to));
+  });
   const periodSelect = `<select id="evaluation-period" aria-label="Evaluation period">${[
     [0, 'All time'], [7, 'Last 7 days'], [30, 'Last 30 days'], [90, 'Last 90 days'],
-  ].map(([value, label]) => `<option value="${value}" ${periodDays === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
-  return `${heading('Evaluation', 'Track human review of ranked root cause hypotheses.', periodSelect)}
+  ].map(([value, label]) => `<option value="${value}" ${(state.evaluationPendingDays ?? periodDays) === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
+  const title = heading('Evaluation', 'Track human review of ranked root cause hypotheses.', periodSelect);
+  if (state.evaluationPendingDays != null) return title + skeleton('Loading evaluation totals', 'detail');
+  const error = state.evaluationError ? `<p class="notice" role="alert">${escape(state.evaluationError)}</p>` : '';
+  if (!state.evaluation && error) return title + error;
+  return `${title}${error}
     <section class="stats" aria-label="Evaluation totals">
       ${stat('Hypotheses', num(s.candidates), periodLabel, 'pulse')}
       ${stat('Reviewed', num(s.reviewed), `${unreviewed} awaiting review`, 'review')}
@@ -331,7 +342,7 @@ export function evaluation(state) {
     <div class="dashboard-grid"><section class="panel">${panelHead('Verdict distribution', periodLabel)}
       <div class="panel-body">${[['Confirmed', s.confirmed], ['Rejected', s.rejected], ['Unsure', s.unsure], ['Unreviewed', unreviewed]].map(([label, value]) =>
         `<div class="evidence"><div class="inline"><span>${label}</span><strong>${num(value)}</strong></div><div class="progress"><span style="width:${total ? (value ?? 0) / total * 100 : 0}%"></span></div></div>`).join('')}</div></section>
-      <section class="panel">${panelHead('Review deployments', 'Reports with candidate causes')}<div class="signal-list">
-        ${reviewable.length ? reviewable.slice(0, 12).map(d => `<a class="signal" href="${route('investigations', d.id)}"><span class="service-icon">${icon('review', 15)}</span><div><strong>${escape(d.serviceKey)}</strong><small>${escape(d.version)}</small></div><small>${state.summaries.get(d.id).candidateCount} candidates</small>${icon('right', 14)}</a>`).join('') : empty('No reviewable hypotheses', 'Ranked hypotheses will appear here when an investigation has trace evidence to review.')}
+      <section class="panel">${panelHead('Review deployments', 'Recent reports with candidate causes')}<div class="signal-list">
+        ${reviewable.length ? reviewable.slice(0, 12).map(d => `<a class="signal" href="${route('investigations', d.id, state.project?.id)}"><span class="service-icon">${icon('review', 15)}</span><div><strong>${escape(d.serviceKey)}</strong><small>${escape(d.version)}</small></div><small>${state.summaries.get(d.id).candidateCount} candidates</small>${icon('right', 14)}</a>`).join('') : empty('No reviewable hypotheses', 'Ranked hypotheses will appear here when an investigation has trace evidence to review.')}
       </div></section></div>`;
 }

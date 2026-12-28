@@ -544,6 +544,11 @@ def main():
     assert summaries == [{"deploymentId": deployment_id, "status": "PARTIAL",
                           "regressionStatus": "INCONCLUSIVE", "candidateCount": 0,
                           "dependencyStatus": "COLLECTED"}], summaries
+    # Chromium may send this IANA alias even on a host whose PostgreSQL timezone data omits it.
+    _, activity = request(history_url + "/activity?zone=Asia%2FCalcutta", (200,), ADMIN)
+    assert [day["deployments"] for day in activity["days"]] == [1], activity
+    assert activity["days"][0]["investigated"] == 1 and activity["days"][0]["services"] == ["checkout"]
+    assert activity["regressions"] == []
     graph = report["dependencyGraph"]
     assert graph["status"] == "COLLECTED" and graph["nodes"] == ["checkout", "inventory"], graph
     assert len(graph["edges"]) == 1

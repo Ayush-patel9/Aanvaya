@@ -2,7 +2,7 @@ import { client } from './api.js';
 import { icon } from './icons.js';
 import { debouncedSearch } from './search.js';
 import { activityChart, dependencyGraph } from './graphics.js';
-import { pages, escape, route, overview, deployments, deploymentResults, investigations, dependencies, graphCalls, graphSelectionStatus, evaluation, skeleton } from './views.js';
+import { pages, escape, route, overview, deployments, deploymentResults, investigations, advancedEvidence, dependencies, graphCalls, graphSelectionStatus, evaluation, skeleton } from './views.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -10,12 +10,14 @@ const pageSize = 25;
 const emptyHistory = () => ({ items: [], offset: 0, more: false, loading: false, error: '' });
 const state = {
   projects: [], project: null, deployments: [], services: [], environments: [],
-  summaries: new Map(), evaluation: null, history: emptyHistory(),
+  summaries: new Map(), activity: null, evaluation: null, history: emptyHistory(),
+  evaluationRange: {}, evaluationPendingDays: null, evaluationError: '',
   api: null, authUser: null, authMode: 'password', needsBootstrap: false,
   grafanaUrl: '', days: 7, evaluationDays: 0, service: '', environment: '', filter: '', queue: 'all',
   report: null, reviews: [], advanced: null, historicalRelease: null, detailLoading: false, detailError: '', node: null, menu: false,
 };
 let workspaceRequest;
+let evaluationRequest;
 let detailRequest;
 let detailKey = '';
 let toastTimer;
@@ -23,8 +25,14 @@ let restoringSession = true;
 const pendingReviews = new Map();
 
 function locationRoute() {
-  const [, view, id] = location.hash.split('/');
-  return { view: Object.hasOwn(pages, view) ? view : 'overview', id };
+  const [path, query] = location.hash.split('?');
+  const [, view, id] = path.split('/');
+  return { view: Object.hasOwn(pages, view) ? view : 'overview', id,
+    projectId: new URLSearchParams(query).get('project') };
+}
+
+function routedProject(projects) {
+  return projects.find(project => project.id === locationRoute().projectId);
 }
 
 function selectedDeployment(page = locationRoute()) {
@@ -44,7 +52,7 @@ function toast(message) {
 }
 
 function brand(lazy = false) {
-  return `<a class="brand" href="${route('overview')}"><picture>
+  return `<a class="brand" href="${route('overview', null, state.project?.id)}"><picture>
     <source srcset="./mark.webp" type="image/webp">
     <img src="./mark.svg" alt="" width="38" height="38" loading="${lazy ? 'lazy' : 'eager'}" decoding="async">
   </picture>Aanvaya</a>`;
@@ -118,15 +126,23 @@ function render() {
   const current = pages[page.view][0];
   const project = state.project;
   const label = project?.name ?? 'No project selected';
+  const otherProject = page.projectId && page.projectId !== project?.id;
   document.title = `${current} | Aanvaya`;
   const views = { overview, deployments, investigations, dependencies, evaluation };
   const pending = [...pendingReviews.values()].filter(save => save.api === state.api && save.deployment === selected?.id);
   const viewState = pending.length ? { ...state, pendingReviewRanks: new Set(pending.map(save => save.draft.candidateRank)),
     reviews: [...pending.map(save => save.draft), ...state.reviews.filter(review =>
       !pending.some(save => save.draft.candidateRank === review.candidateRank))] } : state;
-  const content = project ? views[page.view](viewState, selected)
+  let content;
+  if (otherProject) {
+    content = routedProject(state.projects) ? skeleton('Loading project', 'detail')
+      : `<div class="heading"><div><h1>Project unavailable</h1><p>This link points to a project you cannot open in this session.</p></div></div>
+        <a class="btn" href="${route('overview', null, project?.id)}">Back to overview ${icon('arrow', 14)}</a>`;
+  } else {
+    content = project ? views[page.view](viewState, selected)
     : `<div class="heading"><div><h1>No projects yet</h1><p>Register a project and its deployment targets to start monitoring releases.</p></div></div>
       <a class="btn" href="https://github.com/Ayush-patel9/Aanvaya/blob/main/README.md#api">Project setup ${icon('external', 14)}</a>`;
+  }
 
   app.innerHTML = `<div class="shell"><aside class="sidebar ${state.menu ? 'open' : ''}" id="sidebar" aria-label="Sidebar">
       ${brand(true)}
@@ -135,7 +151,7 @@ function render() {
         <span><strong>${escape(label)}</strong><small>${escape(project?.repository ?? 'Workspace')}</small></span>${icon('down', 13)}
       </button>
       <nav aria-label="Main navigation">${Object.entries(pages).map(([key, [name, glyph]]) =>
-        `<a class="nav-link" href="${route(key)}" ${key === page.view ? 'aria-current="page"' : ''}>${icon(glyph, 17)}${name}</a>`).join('')}</nav>
+        `<a class="nav-link" href="${route(key, null, project?.id)}" ${key === page.view ? 'aria-current="page"' : ''}>${icon(glyph, 17)}${name}</a>`).join('')}</nav>
       <div class="sidebar-footer"><div class="source-status"><span class="inline"><i class="dot"></i>Connected</span>
         <button type="button" data-action="connect">Manage</button></div></div>
     </aside><div><header class="topbar"><div class="crumbs">
@@ -157,12 +173,18 @@ function draw() {
   if (stage) dependencyGraph(stage, state.report.dependencyGraph, state.node);
 }
 
+function renderAdvancedEvidence() {
+  const evidence = app.querySelector('#advanced-evidence');
+  if (evidence) evidence.innerHTML = advancedEvidence(state);
+}
+
 async function loadDetail(force = false) {
   const page = locationRoute();
   const selected = selectedDeployment(page);
   const show = ['investigations', 'dependencies'].includes(page.view);
+  const inProject = !page.projectId || page.projectId === state.project?.id;
   const linkedId = state.api && /^[0-9a-f-]{36}$/i.test(page.id ?? '') ? page.id : '';
-  const key = show ? selected?.id ?? linkedId : '';
+  const key = show && inProject ? selected?.id ?? linkedId : '';
   if (!force && key === detailKey) return;
   detailKey = key;
   detailRequest?.abort();
@@ -193,7 +215,11 @@ async function loadDetail(force = false) {
       });
       render();
       const advanced = await state.api.advanced(projectId, key, pending.signal).catch(() => null);
-      if (!pending.signal.aborted) state.advanced = advanced;
+      if (!pending.signal.aborted) {
+        state.advanced = advanced;
+        renderAdvancedEvidence();
+      }
+      return;
     }
   } catch (error) {
     if (!pending.signal.aborted) state.detailError = error.message;
@@ -203,13 +229,15 @@ async function loadDetail(force = false) {
 
 function disconnect() {
   workspaceRequest?.abort();
+  evaluationRequest?.abort();
   detailRequest?.abort();
   historySearch.cancel();
   quickSearch.cancel();
   detailKey = '';
   pendingReviews.clear();
   Object.assign(state, { api: null, project: null, projects: [], deployments: [], services: [], environments: [],
-    summaries: new Map(), evaluation: null, history: emptyHistory(), grafanaUrl: '', queue: 'all',
+    summaries: new Map(), activity: null, evaluation: null, history: emptyHistory(), grafanaUrl: '', queue: 'all',
+    evaluationDays: 0, evaluationRange: {}, evaluationPendingDays: null, evaluationError: '',
     report: null, reviews: [], advanced: null, historicalRelease: null, detailLoading: false, detailError: '',
     filter: '', service: '', environment: '', node: null, menu: false });
   location.hash = route('overview');
@@ -217,27 +245,63 @@ function disconnect() {
   app.querySelector('#api-token')?.focus();
 }
 
-async function loadWorkspace(project, api = state.api, projects = state.projects) {
+async function loadWorkspace(project, api = state.api, projects = state.projects, routeProjectId) {
   workspaceRequest?.abort();
   const request = new AbortController();
   workspaceRequest = request;
   const result = project ? await api.workspace(project.id, request.signal)
-    : { deployments: [], summaries: [], evaluation: null, services: [], environments: [] };
-  if (request.signal.aborted) return;
+    : { deployments: [], summaries: [], activity: null, services: [], environments: [] };
+  if (request.signal.aborted || (routeProjectId && locationRoute().projectId !== routeProjectId)) return;
   detailRequest?.abort();
   historySearch.cancel();
   detailKey = '';
   if (project?.id !== state.project?.id) {
     Object.assign(state, { filter: '', service: '', environment: '', queue: 'all', history: emptyHistory() });
+    Object.assign(state, { evaluation: null, evaluationDays: 0, evaluationRange: {},
+      evaluationPendingDays: null, evaluationError: '' });
   }
   Object.assign(state, { api, project, projects, deployments: result.deployments,
-    services: result.services, environments: result.environments,
-    summaries: new Map(result.summaries.map(s => [s.deploymentId, s])), evaluation: result.evaluation,
+    services: result.services, environments: result.environments, activity: result.activity,
+    summaries: new Map(result.summaries.map(s => [s.deploymentId, s])),
     report: null, reviews: [], advanced: null, historicalRelease: null, detailLoading: false, detailError: '' });
   if (dialog.open) dialog.close();
   loadDetail();
+  loadEvaluation();
   render();
   if (locationRoute().view === 'deployments') requestHistory(state.history.offset, true);
+}
+
+async function loadEvaluation(days = state.evaluationPendingDays ?? state.evaluationDays) {
+  evaluationRequest?.abort();
+  const { api, project } = state;
+  if (!api || !project) return;
+  const request = new AbortController();
+  evaluationRequest = request;
+  const now = Date.now();
+  const range = days > 0
+    ? { from: new Date(now - days * 86_400_000).toISOString(), to: new Date(now).toISOString() }
+    : {};
+  const renderEvaluation = () => {
+    if (locationRoute().view !== 'evaluation') return;
+    const focused = document.activeElement?.id === 'evaluation-period';
+    render();
+    if (focused) app.querySelector('#evaluation-period')?.focus();
+  };
+  Object.assign(state, { evaluationPendingDays: days, evaluationError: '' });
+  renderEvaluation();
+  try {
+    const stats = await api.evaluation(project.id, range, request.signal);
+    if (!request.signal.aborted) {
+      Object.assign(state, { evaluation: stats, evaluationDays: days, evaluationRange: range });
+    }
+  } catch (error) {
+    if (!request.signal.aborted) state.evaluationError = error.message;
+  } finally {
+    if (!request.signal.aborted) {
+      state.evaluationPendingDays = null;
+      renderEvaluation();
+    }
+  }
 }
 
 function openDialog(title, body) {
@@ -265,6 +329,12 @@ const historySearch = debouncedSearch(async ({ api, project, query, service, env
   try {
     const { items, more } = await api.searchDeployments(project, { query, service, environment, limit: pageSize, offset }, signal);
     if (signal.aborted) return;
+    const missing = items.filter(deployment => !state.summaries.has(deployment.id)).map(deployment => deployment.id);
+    if (missing.length) {
+      const summaries = await api.investigationSummaries(project, missing, signal);
+      if (signal.aborted) return;
+      for (const summary of summaries) state.summaries.set(summary.deploymentId, summary);
+    }
     state.history = { items, more, offset, loading: false, error: '' };
   } catch (error) {
     if (signal.aborted) return;
@@ -291,8 +361,8 @@ function requestHistory(offset = 0, immediate = false) {
 function searchResults(query, releases) {
   const term = query.trim().toLowerCase();
   const links = Object.entries(pages).filter(([, [name]]) => name.toLowerCase().includes(term))
-    .map(([key, [name, glyph]]) => `<a href="${route(key)}">${icon(glyph, 16)}${name}</a>`).join('');
-  const matches = releases.map(d => `<a href="${route('investigations', d.id)}">${icon('deploy', 16)}
+    .map(([key, [name, glyph]]) => `<a href="${route(key, null, state.project?.id)}">${icon(glyph, 16)}${name}</a>`).join('');
+  const matches = releases.map(d => `<a href="${route('investigations', d.id, state.project?.id)}">${icon('deploy', 16)}
     <span>${escape(d.serviceKey)} <small>${escape(d.version)} · ${escape(d.environmentKey)}</small></span></a>`).join('');
   return links + matches || '<p class="muted">No matches.</p>';
 }
@@ -331,7 +401,7 @@ async function updateInvestigation(button, action) {
     const result = await api[action](project.id, deployment);
     if (api === state.api && project === state.project && deployment === detailKey && state.advanced) {
       state.advanced[action === 'generateBrief' ? 'brief' : 'issue'] = result;
-      render();
+      renderAdvancedEvidence();
     }
   } catch (error) {
     toast(error.message);
@@ -404,20 +474,14 @@ document.addEventListener('click', async event => {
   }
   const projectButton = event.target.closest('[data-project]');
   if (projectButton) {
-    if (!state.api) { dialog.close(); return; }
-    projectButton.disabled = true;
-    const project = state.projects.find(p => p.id === projectButton.dataset.project);
-    try {
-      await loadWorkspace(project);
-      location.hash = route('overview');
-      render();
-    } catch (error) { toast(error.message); }
-    finally { projectButton.disabled = false; }
+    dialog.close();
+    if (state.api) location.hash = route('overview', null, projectButton.dataset.project);
+    return;
   }
   const queue = event.target.closest('[data-queue]');
   if (queue) {
     state.queue = queue.dataset.queue;
-    if (locationRoute().id) location.hash = route('investigations');
+    if (locationRoute().id) location.hash = route('investigations', null, state.project?.id);
     else { loadDetail(); render(); }
   }
   const node = event.target.closest('[data-node]');
@@ -460,29 +524,12 @@ document.addEventListener('input', event => {
 document.addEventListener('change', async event => {
   const { id, value } = event.target;
   if (id === 'period') { state.days = Number(value); render(); document.querySelector('#period')?.focus(); }
-  if (id === 'evaluation-period' && state.api && state.project) {
-    state.evaluationDays = Number(value);
-    const range = state.evaluationDays > 0
-      ? { from: new Date(Date.now() - state.evaluationDays * 86_400_000).toISOString(), to: new Date().toISOString() }
-      : {};
-    try {
-      const api = state.api;
-      const projectId = state.project.id;
-      const stats = await api.evaluation(projectId, range);
-      if (state.api === api && state.project?.id === projectId) {
-        state.evaluation = stats;
-        render();
-        document.querySelector('#evaluation-period')?.focus();
-      }
-    } catch (error) {
-      toast(error.message);
-    }
-  }
+  if (id === 'evaluation-period') loadEvaluation(Number(value));
   if (id === 'service-filter' || id === 'env-filter') {
     state[id === 'service-filter' ? 'service' : 'environment'] = value;
     requestHistory(0, true);
   }
-  if (id === 'graph-release' && value) location.hash = route('dependencies', value);
+  if (id === 'graph-release' && value) location.hash = route('dependencies', value, state.project?.id);
 });
 async function saveReview({ api, projectId, deployment, rank, data, form }) {
   const key = `${projectId}/${deployment}/${rank}`;
@@ -518,17 +565,7 @@ async function saveReview({ api, projectId, deployment, rank, data, form }) {
     if (currentDetail()) updateForm(app.querySelector(`[data-review="${rank}"]`), saved ? result : previous, false);
   }
 
-  if (saved && currentProject()) {
-    try {
-      const stats = await api.evaluation(projectId);
-      if (currentProject()) {
-        state.evaluation = stats;
-        if (locationRoute().view === 'evaluation') render();
-      }
-    } catch {
-      if (currentProject()) toast('Review saved. Refresh the workspace to update evaluation totals.');
-    }
-  }
+  if (saved && currentProject()) loadEvaluation();
 }
 
 document.addEventListener('submit', async event => {
@@ -555,7 +592,7 @@ document.addEventListener('submit', async event => {
       state.authUser = profile;
       const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
       state.grafanaUrl = settings.grafanaUrl;
-      await loadWorkspace(projects[0], api, projects);
+      await loadWorkspace(routedProject(projects) ?? projects[0], api, projects);
       window.scrollTo(0, 0);
       app.querySelector('#main')?.focus({ preventScroll: true });
       toast(`Signed in as ${profile.username} (${profile.role})`);
@@ -614,8 +651,20 @@ document.addEventListener('keydown', event => {
 });
 let resizeTimer;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(draw, 70); });
-window.addEventListener('hashchange', () => {
+window.addEventListener('hashchange', async () => {
   state.menu = false;
+  const project = routedProject(state.projects);
+  if (project && project.id !== state.project?.id) {
+    render();
+    try { await loadWorkspace(project, state.api, state.projects, project.id); }
+    catch (error) {
+      if (error.name !== 'AbortError' && locationRoute().projectId === project.id) {
+        location.hash = route('overview', null, state.project?.id);
+        toast(error.message);
+      }
+    }
+    return;
+  }
   historySearch.cancel();
   loadDetail();
   render();
@@ -636,7 +685,7 @@ async function restoreSession() {
     state.authUser = profile;
     const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
     state.grafanaUrl = settings.grafanaUrl;
-    await loadWorkspace(projects[0], api, projects);
+    await loadWorkspace(routedProject(projects) ?? projects[0], api, projects);
   } catch {}
   restoringSession = false;
   if (!state.api) render();
