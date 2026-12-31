@@ -105,7 +105,19 @@ function welcome() {
   </main>`;
 }
 
+const evidenceRoots = [];
+let unmountBrief;
+let investigationModule;
+
+function loadInvestigationModule() {
+  investigationModule ??= import('./investigation-react.js').catch(() => null);
+  return investigationModule;
+}
+
 function render() {
+  for (const unmount of evidenceRoots.splice(0)) unmount();
+  unmountBrief?.();
+  unmountBrief = undefined;
   if (restoringSession && !state.api) {
     if (!app.firstElementChild) app.innerHTML = `<main class="welcome" id="main">
       <div class="welcome-shell session-shell"><section class="welcome-form">
@@ -164,6 +176,21 @@ function render() {
       <main id="main" class="content" tabindex="-1">${content}</main></div></div>`;
   if (dailyCountsOpen) app.querySelector('.activity-details')?.setAttribute('open', '');
   draw();
+  const metrics = app.querySelector('.evidence-metrics');
+  const candidates = [...app.querySelectorAll('[data-candidate-summary]')];
+  if (metrics || candidates.length) {
+    const report = state.report;
+    loadInvestigationModule().then(module => {
+      if (!module || report !== state.report) return;
+      if (metrics?.isConnected) evidenceRoots.push(module.mountMetrics(metrics, report));
+      for (const candidate of candidates) {
+        if (!candidate.isConnected) continue;
+        const index = Number(candidate.dataset.candidateSummary);
+        evidenceRoots.push(module.mountCandidate(candidate, report.rootCauseAnalysis.candidates[index], index + 1));
+      }
+    });
+  }
+  mountBrief();
 }
 
 function draw() {
@@ -175,7 +202,22 @@ function draw() {
 
 function renderAdvancedEvidence() {
   const evidence = app.querySelector('#advanced-evidence');
-  if (evidence) evidence.innerHTML = advancedEvidence(state);
+  if (!evidence) return;
+  unmountBrief?.();
+  unmountBrief = undefined;
+  evidence.innerHTML = advancedEvidence(state);
+  mountBrief();
+}
+
+function mountBrief() {
+  const container = app.querySelector('[data-ai-brief]');
+  const brief = state.advanced?.brief;
+  if (!container || !brief) return;
+  loadInvestigationModule().then(module => {
+    if (module && container.isConnected && brief === state.advanced?.brief) {
+      unmountBrief = module.mountBrief(container, brief);
+    }
+  });
 }
 
 async function loadDetail(force = false) {

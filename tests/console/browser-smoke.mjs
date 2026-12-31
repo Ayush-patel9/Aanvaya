@@ -111,7 +111,10 @@ function startStubServer() {
           deploymentId: release.id,
           status: 'COMPLETE',
           release,
-          telemetry: { status: 'COLLECTED' },
+          telemetry: { status: 'COLLECTED',
+            before: { requestCount: 500, serverErrorRate: 0.02, p95LatencySeconds: 0.2 },
+            after: { requestCount: 500, serverErrorRate: 0.20, p95LatencySeconds: 0.4 },
+          },
           changes: { status: 'COLLECTED', files: [] },
           regression: { status: 'NO_REGRESSION_DETECTED' },
           rootCauseAnalysis: { status: 'HYPOTHESES_FOUND', candidates: [{ operation: 'reserve', releaseTraceCount: 2 }] },
@@ -127,7 +130,8 @@ function startStubServer() {
     }
     if (url.pathname.startsWith('/console/')) {
       const rel = url.pathname.slice('/console/'.length);
-      const target = path.join(staticDir, rel);
+      const target = rel === 'investigation-react.js' && process.env.CONSOLE_REACT_BUNDLE
+        ? process.env.CONSOLE_REACT_BUNDLE : path.join(staticDir, rel);
       try {
         const content = await fs.readFile(target);
         res.writeHead(200, { 'Content-Type': mimeTypes[path.extname(target)] || 'application/octet-stream' });
@@ -156,7 +160,8 @@ async function main() {
   const externalBaseUrl = process.env.CONSOLE_BASE_URL;
   const stub = externalBaseUrl ? null : await startStubServer();
   const baseUrl = externalBaseUrl || stub.baseUrl;
-  const browser = await playwright.chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL });
+  const engine = process.env.PLAYWRIGHT_BROWSER || 'chromium';
+  const browser = await playwright[engine].launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL });
   let page;
 
   try {
@@ -208,8 +213,15 @@ async function main() {
       await page.getByRole('heading', { name: 'Similar past incidents' }).waitFor();
       await page.unroute(advancedRequests);
       assert.equal(await note.inputValue(), 'Draft review');
+      if (process.env.CONSOLE_REACT_BUNDLE) {
+        await page.locator('[data-react-evidence=candidate]').filter({ hasText: '1. reserve' }).waitFor();
+        const row = page.getByRole('row', { name: /HTTP 5xx rate/ });
+        await row.getByRole('rowheader', { name: 'HTTP 5xx rate' }).waitFor();
+        assert.deepEqual(await row.getByRole('cell').allTextContents(), ['2.0%', '20.0%']);
+      }
       await page.getByRole('button', { name: 'Generate brief' }).click();
       await page.locator('.brief-text').filter({ hasText: 'The observed reserve calls support the investigation.' }).waitFor();
+      if (process.env.CONSOLE_REACT_BUNDLE) await page.locator('[data-react-evidence=brief]').waitFor();
       assert.equal(await note.inputValue(), 'Draft review');
     }
 

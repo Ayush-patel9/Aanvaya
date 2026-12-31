@@ -1,4 +1,4 @@
-# Java backend pipeline
+# Deployment investigation pipeline
 
 GitHub Actions and signed GitHub webhooks enter through the Aanvaya API. PostgreSQL stores the deployment and outbox record together. The API publishes the outbox event to Kafka. Independent Spring Boot workers collect evidence, classify rollout signals, assemble reports, and index project knowledge.
 
@@ -15,9 +15,11 @@ flowchart LR
     Telemetry -->|Save metrics evidence| PG
     Changes -->|Save changes evidence| PG
     PG -->|Telemetry evidence| Regression[Regression worker]
+    Regression <-->|Compare release windows| Python[Python analysis]
     Regression -->|Signal decisions| PG
     PG -->|Detected regression| RCA[RCA worker]
     Tempo[(Tempo)] -->|Matching spans| RCA
+    RCA <-->|Order trace candidates| Python
     RCA -->|Save hypotheses| PG
     Tempo -->|Deployment traces| Dependencies[Dependency worker]
     Dependencies -->|Save observed service calls| PG
@@ -27,6 +29,9 @@ flowchart LR
     Knowledge -->|Search documents and graph| PG
     PG -->|Read report| API
     API <-->|Cache completed report| Redis[(Redis)]
+    API <-->|Generate cited brief on request| LangGraph[LangGraph and Ollama]
+    API -->|Save brief| PG
+    API -->|Evidence and saved brief| Console[Console with React investigation views]
 ```
 
 | Service | Responsibility |
@@ -167,6 +172,12 @@ Use the administrator bearer token with `GET`, `PUT`, or `DELETE /api/v1/project
 Append `/advanced` to the investigation URL to retrieve up to five earlier deployments with a confirmed RCA candidate for the same project, service, and environment. The Investigations console links directly to each older report.
 
 Set `RELEASELENS_OLLAMA_URL` to an Ollama server reachable by the API and `RELEASELENS_OLLAMA_MODEL` to an installed chat model. Use a local or otherwise trusted deployment if the evidence is sensitive. The console's **Generate brief** action calls `PUT .../investigation/brief`. It sends telemetry, regression decisions, trace hypotheses, and the returned historical incidents to Ollama. It saves the first completed brief, its model name, and historical deployment IDs. The model has no tools and its text is displayed as a draft for review. [Ollama chat API](https://docs.ollama.com/api/chat)
+
+### Python release analysis
+
+The AI Compose overlay configures the regression and RCA workers to call the internal Python service. The regression worker sends matched Prometheus measurements and the snapshotted rule set. The RCA worker collects Tempo evidence, computes any configured model scores, and sends the candidates to Python for ordering. Workers persist the returned decisions and ordering with the original evidence. Configured analysis service failures use the evidence jobs' existing retry and unavailable states. Deployments without the overlay can continue using the local Java engines.
+
+The container build bundles React views for rollout comparisons, ranked hypothesis summaries, and saved briefs inside the investigation page. The surrounding console uses its existing JavaScript navigation and review forms. To include those views in a native Maven build, run `npm --prefix backend/console-ui ci` and `npm --prefix backend/console-ui run build` before packaging. Run a clean build before generating the bundle if clearing Maven output. See the [pipeline acceptance criteria](PIPELINE-ACCEPTANCE.md).
 
 ### LangGraph brief pipeline
 

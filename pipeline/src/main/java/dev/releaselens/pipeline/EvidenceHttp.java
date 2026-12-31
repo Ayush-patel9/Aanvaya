@@ -33,6 +33,14 @@ class EvidenceHttp {
     }
 
     JsonNode get(URI uri, String token) {
+        return exchange(uri, token, HttpRequest.BodyPublishers.noBody(), "GET");
+    }
+
+    JsonNode post(URI uri, Object body) {
+        return exchange(uri, "", HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)), "POST");
+    }
+
+    private JsonNode exchange(URI uri, String token, HttpRequest.BodyPublisher body, String method) {
         String host = uri.getHost() == null ? "unknown" : uri.getHost();
         CircuitBreaker breaker = breakers.computeIfAbsent(host,
                 ignored -> new CircuitBreaker(5, Duration.ofSeconds(15)));
@@ -45,7 +53,8 @@ class EvidenceHttp {
         if (!token.isBlank()) {
             request.header("Authorization", "Bearer " + token);
         }
-        var pending = client.sendAsync(request.GET().build(), info -> info.statusCode() == 200
+        if ("POST".equals(method)) request.header("Content-Type", "application/json");
+        var pending = client.sendAsync(request.method(method, body).build(), info -> info.statusCode() == 200
                 ? new BoundedBody() : HttpResponse.BodySubscribers.replacing(new byte[0]));
         try {
             var response = pending.get(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
@@ -54,13 +63,13 @@ class EvidenceHttp {
                 else breaker.recordSuccess();
                 throw new Unavailable(host + " returned HTTP " + response.statusCode());
             }
-            var body = json.readTree(response.body());
-            if (body == null || !body.isObject()) {
+            var result = json.readTree(response.body());
+            if (result == null || !result.isObject()) {
                 breaker.recordFailure();
                 throw new Unavailable("Upstream returned no JSON object");
             }
             breaker.recordSuccess();
-            return body;
+            return result;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             breaker.recordFailure();

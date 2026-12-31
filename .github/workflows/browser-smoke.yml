@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "backend/src/main/resources/static/console/**"
+      - "backend/console-ui/**"
       - "tests/console/**"
       - ".github/workflows/browser-smoke.yml"
   workflow_dispatch:
@@ -27,7 +28,13 @@ jobs:
         run: |
           npm install --no-save playwright
           npx playwright install --with-deps chromium
+      - name: Build the React investigation views
+        run: |
+          npm --prefix backend/console-ui ci
+          npm --prefix backend/console-ui run build
       - name: Run console browser smoke tests
+        env:
+          CONSOLE_REACT_BUNDLE: backend/target/classes/static/console/investigation-react.js
         run: node tests/console/browser-smoke.mjs
       - name: Upload failure screenshots
         if: failure()

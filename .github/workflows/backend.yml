@@ -101,10 +101,16 @@ jobs:
   pipeline:
     name: Pipeline smoke check
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
-      - name: Check edge compression, recovery paths, pilot evidence, and LangGraph
+      - name: Install headless Chromium for the pipeline journey
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Check edge compression, recovery paths, pilot evidence, LangGraph, and the browser
+        env:
+          SMOKE_BROWSER: "1"
         run: bash scripts/pipeline-smoke.sh

@@ -249,6 +249,8 @@ def verify_regression(project_id, project_url, baseline):
     assert before["p95LatencySeconds"] > 0 and after["p95LatencySeconds"] > 0, report
     assert report["regression"]["rulesSource"] == "PROJECT" and report["regression"]["rules"] == rules, report
     request(report_url + "/github-issue", (503,), ADMIN, method="PUT")
+    assert report["regression"]["analysisEngine"] == "PYTHON", report["regression"]
+    assert report["rootCauseAnalysis"]["rankingEngine"] == "PYTHON", report["rootCauseAnalysis"]
     signal = report["regression"]["signals"]["serverErrorRate"]
     assert signal["status"] == "REGRESSION_DETECTED" and signal["zScore"] > signal["criticalZ"], report
     assert report["rootCauseAnalysis"]["status"] == "HYPOTHESES_FOUND", report
@@ -430,6 +432,29 @@ def verify_briefs(regression_url, baseline_url):
     print("LangGraph formatted a saved regression brief, rejected an invented citation, and preserved reports during model outage.", flush=True)
 
 
+def verify_python_recovery():
+    project_id, project_url, token = enroll("ci-python-recovery")
+    subprocess.run(COMPOSE + ["stop", "ai"], check=True, timeout=45)
+    try:
+        release = rollout(project_id, token, "python-recovery", "9" * 40,
+                          datetime.now(timezone.utc) - timedelta(minutes=10))
+        url = investigation_url(project_url, release)
+
+        def waiting_to_retry():
+            code, report = request(url, (200, 202), ADMIN)
+            return code == 202 and any(job["kind"] == "regression" and job["status"] == "RETRY_SCHEDULED"
+                                       for job in report["evidence"])
+
+        wait_for("Python analysis retry", waiting_to_retry, timeout=45)
+    finally:
+        subprocess.run(COMPOSE + ["start", "ai"], check=True, timeout=45)
+
+    report = wait_for("Python analysis recovery", lambda: ready_report(url), timeout=90)
+    assert report["regression"]["analysisEngine"] == "PYTHON", report
+    assert report["regression"]["status"] == "INCONCLUSIVE", report
+    print("Python analysis retried an interrupted request and recovered the deployment evidence.", flush=True)
+
+
 def verify_failure_paths():
     project_id, project_url, token = enroll("ci-failure-paths")
     now = datetime.now(timezone.utc)
@@ -512,12 +537,16 @@ def main():
         "externalDeploymentId": "ci-deployment", "version": "v1", "commitSha": "a" * 40,
         "deployedAt": deployed_at.isoformat(),
     }
+    request(intake, (401,), body=release)
+    request(intake, (400,), project["ingestionToken"], {**release, "version": ""})
+    assert request(history_url, (200,), ADMIN)[1] == []
     wait_for("telemetry worker subscription before Kafka outage", telemetry_subscribed)
     subprocess.run(COMPOSE + ["stop", "kafka"], check=True, timeout=45)
     try:
         _, deployment = request(intake, (201,), project["ingestionToken"], release)
         _, replay = request(intake, (200,), project["ingestionToken"], release)
         assert deployment["id"] == replay["id"]
+        request(intake, (409,), project["ingestionToken"], {**release, "version": "different-release"})
         report_url = investigation_url(project_url, deployment)
         _, queued = request(report_url, (202,), ADMIN)
         assert queued["phase"] == "OUTBOX" and queued["publishedAt"] is None, queued
@@ -580,6 +609,11 @@ def main():
         verify_pilot()
         release_report_url = webhook.result()
     verify_briefs(release_report_url, report_url)
+    if os.environ.get("SMOKE_BROWSER") == "1":
+        subprocess.run(["node", str(ROOT / "tests/console/pipeline-journey.mjs")], check=True, timeout=90,
+                       env={**os.environ, "CONSOLE_BASE_URL": API, "CONSOLE_TOKEN": ADMIN,
+                            "CONSOLE_PROJECT_ID": project_id,
+                            "CONSOLE_DEPLOYMENT_ID": release_report_url.split("/")[-2]})
     verify_evaluation(project_url, release_report_url)
     request(release_report_url + "/evaluation/1", (200,), ADMIN, {"verdict": "CONFIRMED"}, "PUT")
     _, follow_up = request(intake, (201,), project["ingestionToken"], {
@@ -592,6 +626,7 @@ def main():
     assert advanced["historicalIncidents"][0]["operation"] == "reserve", advanced
     request(f"{API}/api/v1/projects/{uuid4()}" + advanced_path, (404,), ADMIN)
     print("Kafka receipts, project rule snapshots, and confirmed incident retrieval passed.", flush=True)
+    verify_python_recovery()
     verify_failure_paths()
 
     _, latest = request(history_url, (200,), ADMIN)
