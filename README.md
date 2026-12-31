@@ -184,3 +184,7 @@ Open [localhost:8080](http://localhost:8080) after starting the API, or use the 
 The console shows deployments, investigations, and evaluation results for the connected project. Use `⌘ K` or `Ctrl K` to find a screen or release. The [pipeline guide](docs/PIPELINE.md) covers the data collected by each worker and how to configure advanced investigations.
 
 The console serves a compact WebP logo with an SVG fallback and lazy-loads the secondary logo. Enable the [Envoy edge overlay](docs/INTEGRATIONS.md#brotli-at-the-http-edge) to negotiate Brotli for eligible console assets and API reads.
+
+## License
+
+Aanvaya is a public source repository. Rights in its original code and documentation are reserved by the respective copyright holders. Commercial use requires separate permission from the relevant rights holders. See the [license notice](LICENSE.md) for GitHub and third-party terms.
