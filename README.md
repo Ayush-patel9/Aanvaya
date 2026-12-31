@@ -92,7 +92,7 @@ For an initialized native cluster, use the same `pg_ctl ... start` command when 
 
 ```sh
 mvn -f backend/pom.xml package
-java -jar backend/target/releaselens-api-0.1.0.jar
+java -jar backend/target/releaselens-api-0.2.0.jar
 ```
 
 Flyway applies the [versioned database migrations](backend/src/main/resources/db/migration) on startup. The API binds to loopback by default. Check readiness from a second terminal.
