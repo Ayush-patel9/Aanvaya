@@ -27,8 +27,9 @@ class RootCauseWorker {
     private final ObjectMapper json;
     private final int slowSpanMillis;
     private final XgboostRanker ranker;
+    private final PythonAnalysis analysis;
 
-    RootCauseWorker(EvidenceJobs jobs, TempoTraces tempo, ObjectMapper json, XgboostRanker ranker,
+    RootCauseWorker(EvidenceJobs jobs, TempoTraces tempo, ObjectMapper json, XgboostRanker ranker, PythonAnalysis analysis,
             @Value("${releaselens.pipeline.slow-span-millis}") int slowSpanMillis) {
         if (slowSpanMillis < 1) {
             throw new IllegalArgumentException("Slow span threshold must be positive");
@@ -36,6 +37,7 @@ class RootCauseWorker {
         this.jobs = jobs;
         this.json = json;
         this.ranker = ranker;
+        this.analysis = analysis;
         this.tempo = tempo;
         this.slowSpanMillis = slowSpanMillis;
     }
@@ -124,9 +126,15 @@ class RootCauseWorker {
         }
         var evidenceOrder = Comparator.comparingInt((Candidate c) -> c.releaseTraceCount() - c.baselineTraceCount())
                 .reversed().thenComparing(Candidate::operation).thenComparing(Candidate::signal);
-        candidates.sort(ranker.enabled()
+        if (analysis.enabled() && !candidates.isEmpty()) {
+            var ordered = analysis.rank(candidates, ranker.enabled());
+            candidates.clear();
+            candidates.addAll(ordered);
+        } else {
+            candidates.sort(ranker.enabled()
                 ? Comparator.comparingDouble((Candidate c) -> c.modelScore()).reversed().thenComparing(evidenceOrder)
                 : evidenceOrder);
+        }
 
         var baselineObs = baselineAcc.build();
         var releaseObs = releaseAcc.build();
@@ -161,6 +169,7 @@ class RootCauseWorker {
         result.put("traceEvidence", traceEvidence);
         result.put("rankingMethod", ranker.enabled() ? "XGBOOST" : "TRACE_COUNT_DELTA");
         result.put("modelVersion", ranker.version());
+        if (analysis.enabled() && !candidates.isEmpty()) result.put("rankingEngine", "PYTHON");
         result.put("traceLimitPerWindowAndSignal", TRACE_LIMIT);
         result.put("spanLimitPerTrace", SPANS_PER_TRACE);
         result.put("slowSpanMillis", slowSpanMillis);

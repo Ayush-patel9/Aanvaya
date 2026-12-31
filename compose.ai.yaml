@@ -2,6 +2,12 @@ services:
   api:
     environment:
       RELEASELENS_LANGGRAPH_URL: http://ai:8091
+  regression-worker:
+    environment:
+      RELEASELENS_ANALYSIS_URL: http://ai:8091
+  rca-worker:
+    environment:
+      RELEASELENS_ANALYSIS_URL: http://ai:8091
   ai:
     build:
       context: ./ai

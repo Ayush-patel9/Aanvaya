@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from langsmith import tracing_context
 
+from analysis_engine import compare_release, rank_candidates
 from workflow import build_workflow
 
 
@@ -58,22 +59,32 @@ def ollama_generator(base_url, model):
 
 def make_server(address, workflow, model):
     generation_slots = BoundedSemaphore(2)
+    analyze = {"/v1/compare": compare_release, "/v1/rank": rank_candidates}
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 10
 
         def do_POST(self):
-            if self.path != "/v1/brief":
+            if self.path != "/v1/brief" and self.path not in analyze:
                 self.respond(404, {"error": "Unknown endpoint"})
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= MAX_BODY_BYTES:
-                    self.respond(413, {"error": "Evidence body must be between 1 and 65536 bytes"})
+                limit = 1024 * 1024 if self.path in analyze else MAX_BODY_BYTES
+                if not 0 < size <= limit:
+                    self.respond(413, {"error": f"Body must be between 1 and {limit} bytes"})
                     return
                 evidence = json.loads(self.rfile.read(size))
             except (ValueError, OSError, RecursionError):
                 self.respond(400, {"error": "Invalid evidence JSON"})
+                return
+            if self.path in analyze:
+                try:
+                    result = analyze[self.path](evidence)
+                except (ValueError, KeyError, TypeError, AttributeError, OverflowError, ArithmeticError):
+                    self.respond(400, {"error": "Invalid analysis input"})
+                    return
+                self.respond(200, result)
                 return
             if not isinstance(evidence, dict) or not isinstance(evidence.get("deploymentId"), str):
                 self.respond(400, {"error": "A deployment evidence object is required"})

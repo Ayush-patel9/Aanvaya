@@ -195,7 +195,7 @@ export function advancedEvidence(state) {
       : '<p class="muted">No earlier confirmed incidents for this service and environment.</p>'}
   </section>
   ${advanced.brief || advanced.llmEnabled ? `<section class="evidence"><h3>AI investigation brief</h3>
-    ${advanced.brief ? `<p class="brief-text">${escape(advanced.brief.text)}</p><small>${escape(advanced.brief.model)}</small>`
+    ${advanced.brief ? `<div data-ai-brief><p class="brief-text">${escape(advanced.brief.text)}</p><small>${escape(advanced.brief.model)}</small></div>`
       : button('Generate brief', 'pulse', 'generate-brief')}</section>` : ''}
   ${issue || (advanced.issuesEnabled && state.report.regression?.status === 'REGRESSION_DETECTED')
     ? `<section class="evidence"><h3>GitHub issue</h3>
@@ -252,8 +252,8 @@ function investigationDetail(state, selected) {
           ? `<small>XGBoost model ${escape(report.rootCauseAnalysis.modelVersion)}</small>` : ''}
         ${report.rootCauseAnalysis?.reason ? `<p class="muted">${escape(report.rootCauseAnalysis.reason)}</p>` : ''}
         ${candidates.length ? candidates.map((candidate, index) => `<div class="evidence">
-          <h3>${index + 1}. ${escape(candidate.operation)}</h3>
-          <small>${num(candidate.releaseTraceCount)} matching release traces · ${num(candidate.baselineTraceCount)} in baseline · ${escape(candidate.signal?.replaceAll('_', ' ').toLowerCase())}</small>
+          <div data-candidate-summary="${index}"><h3>${index + 1}. ${escape(candidate.operation)}</h3>
+          <small>${num(candidate.releaseTraceCount)} matching release traces · ${num(candidate.baselineTraceCount)} in baseline · ${escape(candidate.signal?.replaceAll('_', ' ').toLowerCase())}</small></div>
           ${traceLinks(candidate.releaseTraceIds, state.api && state.grafanaUrl)}${reviewForm(index + 1, state.reviews.find(r => r.candidateRank === index + 1), state.pendingReviewRanks?.has(index + 1))}
         </div>`).join('') : `<p class="muted">No ranked causes for this deployment.</p>`}</section>
       <section class="evidence"><div class="inline"><h3>Changed files</h3>

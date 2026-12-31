@@ -7,6 +7,7 @@ This document maps the Aanvaya repository layout, backend and worker packages, d
 ```text
 Aanvaya/
 ├── backend/                     # Spring Boot 4 / Java 21 API & static console
+│   ├── console-ui/              # React investigation evidence components
 │   ├── src/main/java/dev/releaselens/
 │   │   ├── access/              # Argon2id auth, API keys, sessions, RBAC, rate limiting, CSRF, ApiErrors
 │   │   ├── catalog/             # Projects, services, environments, ingestion tokens
@@ -17,7 +18,7 @@ Aanvaya/
 │   ├── src/main/resources/
 │   │   ├── application.yaml     # Default config, timeouts, rate limits, Prometheus histograms
 │   │   ├── db/migration/        # Versioned Flyway SQL migrations (V1–V14)
-│   │   └── static/console/      # Same-origin vanilla JS operator console
+│   │   └── static/console/      # Same-origin operator console and React integration
 │   └── src/test/java/           # Unit & integration tests (Security, Scalability, Reliability, Integrations)
 ├── pipeline/                    # Spring Boot / Java 21 evidence & analysis workers
 │   ├── src/main/java/dev/releaselens/pipeline/
@@ -26,7 +27,7 @@ Aanvaya/
 │   │   ├── EvidenceJobs.java    # FOR UPDATE SKIP LOCKED durable worker loop with retries
 │   │   └── *Worker.java         # Telemetry, changes, investigation, regression, RCA, dependency, knowledge
 │   └── src/test/java/           # Pipeline unit tests
-├── ai/                          # Optional Python LangGraph brief service + Ollama client
+├── ai/                          # Python release analysis and LangGraph briefs
 ├── deploy/
 │   └── envoy.yaml               # Edge proxy: Brotli, round-robin LB, outlier detection, health checks
 ├── observability/
@@ -76,7 +77,7 @@ Combine overlays from the repository root depending on your environment:
 | `compose.observability.yaml` | API, OpenTelemetry Collector, Tempo, Prometheus (with alerts), Grafana (with dashboard) |
 | `compose.kafka.yaml` | Kafka broker and topic initialization |
 | `compose.pipeline.yaml` | Redis cache + all 7 evidence/analysis workers |
-| `compose.ai.yaml` | Optional Python LangGraph brief service |
+| `compose.ai.yaml` | Python comparison and candidate ranking, plus LangGraph briefs |
 | `compose.edge.yaml` | Envoy edge proxy in front of the API (Brotli, LB, health checks, outlier detection) |
 | `compose.scale.yaml` | Horizontal scaling overlay (multiple stateless API & worker replicas) |
 | `compose.backup.yaml` | Scheduled PostgreSQL backup sidecar with SHA-256 verification and retention |
