@@ -6,6 +6,6 @@ RUN mvn -B -ntp -DskipTests package
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
-COPY --from=build /workspace/target/releaselens-pipeline-0.1.0.jar ./pipeline.jar
+COPY --from=build /workspace/target/releaselens-pipeline-0.2.0.jar ./pipeline.jar
 USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/pipeline.jar"]
