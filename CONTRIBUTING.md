@@ -26,15 +26,6 @@ node --test tests/console/*.test.mjs
 
 ## Update the protected branch
 
-GitHub runs the console checks, Java 21 build, and pipeline smoke test on `main`, maintenance branch pushes, and pull requests. The console and Java 21 checks must pass on the exact commit you push to `main`. Force pushes and deletion of `main` are disabled.
+Create a branch from current `main`, commit your change, and open a pull request. GitHub requires the console checks and Java 21 build. Review the LangGraph and pipeline smoke results when changing the investigation path. Merge through GitHub after the required checks pass.
 
-Create a branch such as `maintenance/update-docs` from current `main`. Commit the change there and push the branch to GitHub. After its checks pass, fast-forward `main` from the same tested commit.
-
-```sh
-git push -u origin maintenance/update-docs
-gh run list --branch maintenance/update-docs --workflow backend.yml
-git fetch origin main
-git merge-base --is-ancestor origin/main HEAD && git push origin HEAD:main
-```
-
-If `main` advanced, rebase on current `main` and run CI on the resulting commit before trying again. Keep setup instructions in the README and service details in the linked guides. When behavior changes, update the matching diagram and verification steps in the same commit.
+Update the README for startup changes and the matching guide, diagram, and acceptance checks for behavior changes. See the [release guide](docs/RELEASES.md) for package versioning and publishing.
