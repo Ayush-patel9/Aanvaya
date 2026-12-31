@@ -58,6 +58,15 @@ docker compose -f compose.yaml -f compose.observability.yaml \
   -f compose.kafka.yaml -f compose.pipeline.yaml up -d --build
 ```
 
+For Python analysis and LangGraph briefs, set `RELEASELENS_OLLAMA_URL` to an Ollama server reachable by the containers and `RELEASELENS_OLLAMA_MODEL` to an installed model. Then include the AI overlay.
+
+```sh
+docker compose -f compose.yaml -f compose.observability.yaml \
+  -f compose.kafka.yaml -f compose.pipeline.yaml -f compose.ai.yaml up -d --build
+```
+
+Open the console at `http://127.0.0.1:8080/` or use your configured API port. The [pilot guide](PHASE_1_PILOT.md) shows how to produce telemetry and submit a rollout.
+
 The pipeline overlay enables outbox publishing and the Redis cache. It starts Redis on the Compose network and starts the workers after the API finishes its database migrations. The API remains on the loopback port set by `RELEASELENS_PORT`.
 
 Compose restarts the telemetry worker if Kafka is temporarily unavailable while the consumer starts. During a broker outage, the API can still record deployments and their outbox entries. The publisher retries after Kafka returns.
@@ -177,7 +186,7 @@ Set `RELEASELENS_OLLAMA_URL` to an Ollama server reachable by the API and `RELEA
 
 The AI Compose overlay configures the regression and RCA workers to call the internal Python service. The regression worker sends matched Prometheus measurements and the snapshotted rule set. The RCA worker collects Tempo evidence, computes any configured model scores, and sends the candidates to Python for ordering. Workers persist the returned decisions and ordering with the original evidence. Configured analysis service failures use the evidence jobs' existing retry and unavailable states. Deployments without the overlay can continue using the local Java engines.
 
-The container build bundles React views for rollout comparisons, ranked hypothesis summaries, and saved briefs inside the investigation page. The surrounding console uses its existing JavaScript navigation and review forms. To include those views in a native Maven build, run `npm --prefix backend/console-ui ci` and `npm --prefix backend/console-ui run build` before packaging. Run a clean build before generating the bundle if clearing Maven output. See the [pipeline acceptance criteria](PIPELINE-ACCEPTANCE.md).
+The container build bundles React views for rollout comparisons, ranked hypothesis summaries, and saved briefs inside the investigation page. The surrounding console uses its existing JavaScript navigation and review forms. To include those views in a native Maven build, run `npm --prefix backend/console-ui ci` and `npm --prefix backend/console-ui run build` before packaging. Run any Maven clean step before generating the bundle, as the build writes into `backend/target/classes`. The [release guide](RELEASES.md) lists the complete sequence. See the [pipeline acceptance criteria](PIPELINE-ACCEPTANCE.md).
 
 ### LangGraph brief pipeline
 

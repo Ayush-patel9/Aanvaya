@@ -17,7 +17,7 @@ Aanvaya/
 │   │   └── scalability/         # Distributed idempotency keys, background job queue, instance status
 │   ├── src/main/resources/
 │   │   ├── application.yaml     # Default config, timeouts, rate limits, Prometheus histograms
-│   │   ├── db/migration/        # Versioned Flyway SQL migrations (V1–V14)
+│   │   ├── db/migration/        # Versioned Flyway SQL migrations (V1–V15)
 │   │   └── static/console/      # Same-origin operator console and React integration
 │   └── src/test/java/           # Unit & integration tests (Security, Scalability, Reliability, Integrations)
 ├── pipeline/                    # Spring Boot / Java 21 evidence & analysis workers
@@ -28,6 +28,7 @@ Aanvaya/
 │   │   └── *Worker.java         # Telemetry, changes, investigation, regression, RCA, dependency, knowledge
 │   └── src/test/java/           # Pipeline unit tests
 ├── ai/                          # Python release analysis and LangGraph briefs
+├── .github/workflows/           # CI, browser smoke, release publishing, deployment reporting
 ├── deploy/
 │   └── envoy.yaml               # Edge proxy: Brotli, round-robin LB, outlier detection, health checks
 ├── observability/
@@ -82,7 +83,7 @@ Combine overlays from the repository root depending on your environment:
 | `compose.scale.yaml` | Horizontal scaling overlay (multiple stateless API & worker replicas) |
 | `compose.backup.yaml` | Scheduled PostgreSQL backup sidecar with SHA-256 verification and retention |
 
-Example production-like stack:
+Example stack with the edge, scaling, and backup overlays. Follow the [pipeline setup](PIPELINE.md#run-the-stack) to configure Python analysis and a model endpoint.
 
 ```sh
 docker compose \

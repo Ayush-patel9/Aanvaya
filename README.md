@@ -12,21 +12,29 @@ flowchart LR
     Publisher --> Kafka["Kafka deployment events"]
     Kafka --> Workers["Java evidence and analysis workers"]
     Sources["Prometheus, Tempo, and GitHub"] --> Workers
+    Workers <-->|Compare releases and rank candidates| Python["Python analysis"]
     Workers --> Reports[("PostgreSQL<br/>Evidence and investigations")]
     Reports --> API
-    API --> Console["Aanvaya JavaScript console"]
+    API --> Console["Aanvaya console with React investigation views"]
     API -. "Generate brief" .-> Graph["Python LangGraph and Ollama"]
     Graph -. "Validated draft" .-> API
 ```
 
 Start with the core API and PostgreSQL to record releases. Enable the pipeline stack to collect evidence and score regressions. Connect the console to view your registered projects and recorded deployments.
 
-Java workers compare before-and-after metrics and rank suspicious trace operations. They store the evidence and assemble the canonical investigation in PostgreSQL. The optional Python LangGraph service turns a completed investigation into a cited brief when an operator requests one. The same-origin console renders both from the API.
+The workers collect Prometheus metrics, Tempo traces, and GitHub changes. With the AI overlay enabled, Python compares the release windows and ranks suspicious trace operations. The workers persist evidence and investigations in PostgreSQL. The optional LangGraph service generates a cited draft on request. The console presents rollout comparisons, ranked hypotheses, and saved briefs.
+
+| Start here | Use it to |
+| --- | --- |
+| [Core API setup](#run-locally) | Record and browse deployments with Java and PostgreSQL |
+| [Full stack setup](docs/PIPELINE.md#run-the-stack) | Run Kafka, telemetry, Redis, and Python analysis with Docker Compose |
+| [Pipeline acceptance](docs/PIPELINE-ACCEPTANCE.md) | Verify the browser journey, recovery paths, and staging rollout |
+| [Releases and packages](docs/RELEASES.md) | Download JARs or build the React bundle from source |
 
 | Guide | Use it to |
 | --- | --- |
 | [Documentation index](docs/README.md) | Browse every guide by task |
-| [Repository architecture](docs/ARCHITECTURE.md) | Explore the directory layout, Java packages, Flyway migrations (`V1`–`V14`), and Compose overlays |
+| [Repository architecture](docs/ARCHITECTURE.md) | Explore the directory layout, Java packages, Flyway migrations (`V1`–`V15`), and Compose overlays |
 | [System design](docs/HLD.md) | Understand service boundaries, data ownership, and deployment intake |
 | [Security guide](docs/SECURITY.md) | Configure Argon2id passwords, server-managed API keys, RBAC, rate limiting, and secure cookies |
 | [Scalability guide](docs/SCALABILITY.md) | Scale horizontally behind Envoy, use the job queue, circuit breakers, and `Idempotency-Key` |

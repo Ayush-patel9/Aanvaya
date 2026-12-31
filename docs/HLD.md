@@ -9,7 +9,9 @@ The core API provides a durable deployment history. A project administrator regi
 | Component | Responsibility | Delivery |
 | --- | --- | --- |
 | Aanvaya core API | Own projects, services, environments, deployment intake, and release history | Java 21 and Spring Boot API |
-| PostgreSQL | Persist releases, pending work, evidence, and investigations | Shared local database |
+| PostgreSQL | Persist releases, pending work, evidence, and investigations | Shared database |
+| Python analysis | Compare before and after metrics and order trace candidates using worker-supplied evidence | Internal service enabled by the AI overlay |
+| LangGraph and Ollama | Generate a draft from named sources and validate citation keys before saving | Optional, requested from the investigation page |
 | Redis | Cache finished investigation responses | Optional read cache in the pipeline stack |
 | GitHub and GitHub Actions | Supply the repository, commit, release identity, and rollout timestamp | Signed deployment webhooks and reusable reporting workflow |
 | OpenTelemetry Collector | Receive OTLP traces and metrics from the API and monitored applications | Tempo trace export and Prometheus metrics export |
@@ -24,9 +26,9 @@ The core API provides a durable deployment history. A project administrator regi
 | Dependency worker | Materialize observed service calls from Tempo traces into each investigation | Spring Boot worker |
 | Knowledge worker | Index reports for lexical retrieval and materialize deployment relationships | Spring Boot worker |
 | Kafka | Deliver versioned deployment events to asynchronous consumers | Opt-in local broker and transactional outbox publisher |
-| Developer interface | Display releases, comparisons, investigations, and confirmation feedback | Same-origin console served by the core API |
+| Developer interface | Display releases, comparisons, investigations, and confirmation feedback | Same-origin JavaScript console with bundled React investigation views |
 
-The core API owns ingestion and release history. The workers run independently and coordinate through persisted jobs. The telemetry worker acknowledges Kafka events after PostgreSQL creates the pipeline run and its jobs. The API serves finished investigations through a cache with a PostgreSQL fallback. See the [Java pipeline guide](PIPELINE.md).
+The core API owns ingestion and release history. The workers run independently and coordinate through persisted jobs. The telemetry worker acknowledges Kafka events after PostgreSQL creates the pipeline run and its jobs. The API serves finished investigations through a cache with a PostgreSQL fallback. See the [pipeline guide](PIPELINE.md).
 
 ## Deployment flow
 
@@ -59,7 +61,7 @@ Deployment time comes from the provider and is stored separately from ingestion 
 
 ## Access and data ownership
 
-The core API owns its PostgreSQL schema. One configured administrator credential can manage the catalog, read investigations, and record hypothesis reviews. Each project has a separate, rotatable ingestion credential that only writes deployment metadata for that project. PostgreSQL stores a digest of the ingestion credential. The current access model is intended for local or trusted single-operator use. Public or multi-user operation requires an explicit identity, authorization, and ingress design.
+The core API owns its PostgreSQL schema. One configured administrator credential can manage the catalog, read investigations, and record hypothesis reviews. Each project has a separate, rotatable ingestion credential that only writes deployment metadata for that project. PostgreSQL stores a digest of the ingestion credential. Users can sign in with a session or use a server-managed API key. Project memberships scope access for non-global administrators. Public deployment requires an ingress and TLS configuration appropriate to the environment. See the [security guide](SECURITY.md).
 
 GitHub webhooks authenticate with a project secret and bind to the registered repository identity and mapped service. The API uses a dedicated credential for the Prometheus scrape and stores webhook rotation nonces in PostgreSQL. The [integration guide](INTEGRATIONS.md) describes how to configure each caller.
 
@@ -71,4 +73,4 @@ The pipeline compares request counts, 5xx error rates, and p95 latency around a 
 
 The Kafka publisher delivers new deployments from the transactional outbox. The telemetry worker deduplicates by the deployment UUID in PostgreSQL. See the [Kafka event contract and local setup](KAFKA.md).
 
-The design follows sections 3, 5, 8, and 10 of the [original project blueprint](../Aanvaya%20Aesthetic%20Complete%20Blueprint.pdf).
+The design follows sections 3, 5, 8, and 10 of the [original project blueprint](../ReleaseLens%20Aesthetic%20Complete%20Blueprint.pdf).

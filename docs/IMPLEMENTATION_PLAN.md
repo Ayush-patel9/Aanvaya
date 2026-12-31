@@ -94,6 +94,9 @@ A disposable Compose stack processed two releases through Kafka. The first produ
 - [x] Compare 5xx rates using a two-proportion test and evaluate p95 latency against project rules.
 - [x] Record Kafka receipts and link earlier confirmed incidents for the same deployment target.
 - [x] Support optional Ollama briefs, XGBoost ranking, and operator-confirmed GitHub issue creation.
+- [x] Delegate regression comparisons and candidate ranking to the Python analysis service when enabled.
+- [x] Add cited LangGraph drafts and React rollout comparison, ranked candidate, and brief panels.
+- [x] Add paginated deployment queries, debounced search, responsive loading and empty states, and an edge Brotli overlay.
 - [x] Publish separate API and pipeline packages in versioned GitHub releases.
 
 See the [investigation and operator guide](PIPELINE.md) for configuration and troubleshooting.
