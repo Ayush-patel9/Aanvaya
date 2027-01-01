@@ -28,6 +28,16 @@ class ProjectAccessController {
     record GrantRoleRequest(@NotNull ProjectRole role) {
     }
 
+    record Capabilities(boolean canOperate, boolean canManageTargets) {}
+
+    @GetMapping("/capabilities")
+    Capabilities capabilities(@PathVariable UUID projectId, @AuthenticationPrincipal AuthenticatedPrincipal caller) {
+        boolean canWrite = caller != null && caller.role() != Role.VIEWER;
+        return new Capabilities(
+                canWrite && projectAccess.hasAccess(caller, projectId, ProjectRole.PROJECT_OPERATOR),
+                canWrite && projectAccess.hasAccess(caller, projectId, ProjectRole.PROJECT_ADMIN));
+    }
+
     @GetMapping
     List<ProjectAccessService.MembershipView> list(
             @PathVariable UUID projectId,

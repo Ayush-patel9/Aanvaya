@@ -128,7 +128,13 @@ export function overview(state) {
 export function deployments(state) {
   const options = (targets, selected, placeholder) => `<option value="">${placeholder}</option>` + targets
     .map(({ key }) => `<option value="${escape(key)}" ${key === selected ? 'selected' : ''}>${escape(key)}</option>`).join('');
-  return `${heading('Deployments', 'Find a rollout by service, environment, version, or commit.')}
+  const actions = `<div class="inline deployment-actions">
+    ${state.authUser?.role === 'ADMIN' || state.capabilities?.canManageTargets
+      ? '<button type="button" class="btn" data-action="register-target">Register target</button>' : ''}
+    ${state.services.length && state.environments.length
+      ? '<button type="button" class="btn primary" data-action="report-deployment">Report deployment</button>' : ''}
+  </div>`;
+  return `${heading('Deployments', 'Find a rollout by service, environment, version, or commit.', actions)}
     <section class="panel">
     <div class="toolbar"><label class="filter-field">${icon('search', 17)}<input id="release-filter" class="field" type="search" aria-label="Search deployments" maxlength="150" placeholder="Search deployments" value="${escape(state.filter)}"></label>
       <select id="service-filter" aria-label="Service filter">${options(state.services, state.service, 'All services')}</select>
@@ -151,18 +157,38 @@ export function deploymentResults(state) {
       ${more ? button('Next', 'right', 'history-next') : ''}</nav></div>`;
 }
 
-function traceExplore(base, id) {
+export function traceSettings(state, deployment) {
+  return { base: state.grafanaUrl, uid: state.tempoDatasourceUid || 'releaselens-tempo',
+    startsAt: state.report?.telemetry?.after?.startsAt ?? deployment?.deployedAt,
+    endsAt: state.report?.telemetry?.after?.endsAt ?? deployment?.deployedAt };
+}
+
+export function faultTraceIds(report) {
+  return new Set((report?.rootCauseAnalysis?.candidates ?? []).flatMap(candidate =>
+    (candidate.releaseTraceIds ?? []).map(id => id.toLowerCase())));
+}
+
+export function sharesFaultTrace(edge, traceIds) {
+  return edge.traceIds?.some(id => traceIds.has(id.toLowerCase())) ?? false;
+}
+
+function traceExplore({ base, uid, startsAt, endsAt } = {}, id) {
   if (!/^[0-9a-f]{16,32}$/i.test(id)) return '';
   try {
     const url = new URL(base);
     if (!['https:', 'http:'].includes(url.protocol)) return '';
     url.pathname = url.pathname.replace(/\/$/, '') + '/explore';
+    const start = Date.parse(startsAt);
+    const end = Date.parse(endsAt);
+    const range = Number.isFinite(start) && Number.isFinite(end)
+      ? { from: String(start - 900000), to: String(end + 900000) }
+      : { from: 'now-72h', to: 'now' };
     url.search = new URLSearchParams({
       schemaVersion: '1',
       panes: JSON.stringify({ trace: {
-        datasource: 'releaselens-tempo',
-        queries: [{ refId: 'A', datasource: { type: 'tempo', uid: 'releaselens-tempo' }, queryType: 'traceId', query: id }],
-        range: { from: 'now-72h', to: 'now' },
+        datasource: uid,
+        queries: [{ refId: 'A', datasource: { type: 'tempo', uid }, queryType: 'traceql', query: id }],
+        range,
       } }),
     });
     return url.href;
@@ -171,8 +197,8 @@ function traceExplore(base, id) {
   }
 }
 
-const traceLinks = (ids = [], base) => ids.length ? `<div class="trace-list">${ids.slice(0, 5).map(id => {
-  const url = traceExplore(base, id);
+const traceLinks = (ids = [], settings) => ids.length ? `<div class="trace-list">${ids.slice(0, 5).map(id => {
+  const url = traceExplore(settings, id);
   return `${url ? `<a class="btn" href="${escape(url)}" target="_blank" rel="noopener noreferrer">Open trace ${icon('external', 13)}</a>` : ''}
     <button type="button" class="btn mono" data-copy="${escape(id)}" title="Copy trace ID ${escape(id)}">${icon('copy', 12)}${escape(id.slice(0, 10))}…</button>`;
 }).join('')}</div>` : '';
@@ -196,8 +222,9 @@ export function advancedEvidence(state) {
   </section>
   ${advanced.brief || advanced.llmEnabled ? `<section class="evidence"><h3>AI investigation brief</h3>
     ${advanced.brief ? `<div data-ai-brief><p class="brief-text">${escape(advanced.brief.text)}</p><small>${escape(advanced.brief.model)}</small></div>`
-      : button('Generate brief', 'pulse', 'generate-brief')}</section>` : ''}
-  ${issue || (advanced.issuesEnabled && state.report.regression?.status === 'REGRESSION_DETECTED')
+      : state.authUser?.role === 'ADMIN' || state.capabilities?.canOperate ? button('Generate brief', 'pulse', 'generate-brief') : ''}
+    ${state.briefError ? `<p class="notice" role="alert">${escape(state.briefError)}</p>` : ''}</section>` : ''}
+  ${issue || (advanced.issuesEnabled && (state.authUser?.role === 'ADMIN' || state.capabilities?.canOperate) && state.report?.regression?.status === 'REGRESSION_DETECTED')
     ? `<section class="evidence"><h3>GitHub issue</h3>
       ${issue?.status === 'CREATED' && issue.url?.startsWith('https://github.com/')
         ? `<a class="btn" href="${escape(issue.url)}" target="_blank" rel="noopener noreferrer">View issue #${escape(issue.number)}</a>`
@@ -205,12 +232,28 @@ export function advancedEvidence(state) {
           : button('Create GitHub issue', 'external', 'create-issue')}</section>` : ''}`;
 }
 
+export function pipelineTimeline(report, release, processing) {
+  if (!report || !release) return '';
+  const terminal = report.status !== 'PENDING';
+  const published = processing?.publishedAt ?? report.publishedAt;
+  const stages = [
+    [report.receivedAt ? 'Received' : 'Deployed', report.receivedAt ?? release.deployedAt, 'done'],
+    ['Published', published, published ? 'done' : terminal ? 'unknown' : 'waiting'],
+    ['Consumed', processing?.consumedAt, processing?.consumedAt ? 'done' : terminal ? 'unknown' : 'waiting'],
+    ['Investigation', null, terminal ? 'done' : 'waiting'],
+  ];
+  return `<ol class="ingestion-track" aria-label="Deployment ingestion stages">${stages.map(([label, time, status]) =>
+    `<li data-stage-status="${status}"><strong>${label}</strong><small>${time ? escape(date(time))
+      : label === 'Investigation' ? badge(report.status) : status === 'waiting' ? 'Waiting' : 'No timestamp'}</small></li>`).join('')}</ol>`;
+}
+
 function investigationDetail(state, selected) {
   if (state.detailError) return `<div class="panel-body"><div class="notice">${escape(state.detailError)}</div>${button('Retry', 'refresh', 'reload-detail')}</div>`;
   if (!selected && !state.detailLoading) return empty('Select a deployment', 'Choose a release to inspect its investigation.');
   if (!state.report) return skeleton('Loading investigation evidence', 'detail');
   const { report } = state;
-  if (report.status === 'PENDING') return `<div class="panel-body">
+  const timeline = `<div id="pipeline-timeline">${pipelineTimeline(report, selected, state.advanced?.processing)}</div>`;
+  if (report.status === 'PENDING') return `<div class="panel-body">${timeline}
     ${empty(report.overdue ? 'Investigation overdue' : 'Analysis in progress', ({ OUTBOX: 'Waiting for Kafka publication', KAFKA_CONSUMER: 'Waiting for the Kafka consumer',
       ASSEMBLY: 'Waiting for report assembly', EVIDENCE: 'Collecting evidence' })[report.phase])}
     ${report.receivedAt ? `<p class="muted">Received ${date(report.receivedAt)}${report.publishedAt ? ` · published ${date(report.publishedAt)}` : ''}</p>` : ''}
@@ -227,7 +270,7 @@ function investigationDetail(state, selected) {
   const releaseVersion = report.release?.version ?? after?.version;
   const candidates = report.rootCauseAnalysis?.candidates ?? [];
   const comparison = report.changes?.compareUrl;
-  return `<div class="panel-body">
+  return `<div class="panel-body">${timeline}
       ${report.comparisonAmbiguity ? `<p class="notice">${escape(report.comparisonAmbiguity)}</p>` : ''}
       ${!report.comparisonAmbiguity && state.currentBaselineId !== undefined && state.currentBaselineId !== report.baselineDeploymentId
         ? '<p class="notice">Deployment history now shows a different predecessor than the baseline evaluated in this report.</p>' : ''}
@@ -237,7 +280,7 @@ function investigationDetail(state, selected) {
         ${before && after ? `<div class="table-scroll evidence-metrics"><table><thead><tr><th>Signal</th><th>Baseline${baselineVersion ? `<br><small>${escape(baselineVersion)}</small>` : ''}</th><th>After rollout${releaseVersion ? `<br><small>${escape(releaseVersion)}</small>` : ''}</th></tr></thead><tbody>
           <tr><td>HTTP 5xx rate</td><td>${pct(before.serverErrorRate)}</td><td>${pct(after.serverErrorRate)}</td></tr>
           <tr><td>p95 latency</td><td>${millis(before.p95LatencySeconds)}</td><td>${millis(after.p95LatencySeconds)}</td></tr>
-          <tr><td>Requests</td><td>${num(before.requestCount)}</td><td>${num(after.requestCount)}</td></tr></tbody></table></div>`
+          <tr><td>Estimated requests</td><td>${num(before.requestCount == null ? null : Math.round(before.requestCount))}</td><td>${num(after.requestCount == null ? null : Math.round(after.requestCount))}</td></tr></tbody></table></div>`
     : `<p class="muted">${escape(report.telemetry?.reason ?? report.regression?.reason ?? 'No matched telemetry windows are available.')}</p>`}
         ${before && after && report.telemetry.reason ? `<p class="muted">${escape(report.telemetry.reason)}</p>` : ''}
         ${errorSignal?.method === 'ONE_SIDED_TWO_PROPORTION_Z_TEST' ? `<p class="muted">HTTP 5xx ${badge(errorSignal.status)}
@@ -254,7 +297,10 @@ function investigationDetail(state, selected) {
         ${candidates.length ? candidates.map((candidate, index) => `<div class="evidence">
           <div data-candidate-summary="${index}"><h3>${index + 1}. ${escape(candidate.operation)}</h3>
           <small>${num(candidate.releaseTraceCount)} matching release traces · ${num(candidate.baselineTraceCount)} in baseline · ${escape(candidate.signal?.replaceAll('_', ' ').toLowerCase())}</small></div>
-          ${traceLinks(candidate.releaseTraceIds, state.api && state.grafanaUrl)}${reviewForm(index + 1, state.reviews.find(r => r.candidateRank === index + 1), state.pendingReviewRanks?.has(index + 1))}
+          ${traceLinks(candidate.releaseTraceIds, traceSettings(state, selected))}
+          ${!state.authUser || state.authUser.role === 'ADMIN' || state.capabilities?.canOperate
+            ? reviewForm(index + 1, state.reviews.find(r => r.candidateRank === index + 1), state.pendingReviewRanks?.has(index + 1))
+            : savedVerdict(state.reviews.find(r => r.candidateRank === index + 1))}
         </div>`).join('') : `<p class="muted">No ranked causes for this deployment.</p>`}</section>
       <section class="evidence"><div class="inline"><h3>Changed files</h3>
         ${badge(report.changes?.status)}
@@ -264,6 +310,11 @@ function investigationDetail(state, selected) {
       <div id="advanced-evidence">${advancedEvidence(state)}</div>
       <a class="btn" href="${route('dependencies', selected.id, state.project?.id)}">${icon('graph', 15)} View dependencies</a>
     </div>`;
+}
+
+function savedVerdict(review) {
+  if (!review) return '<p class="muted">Awaiting operator review</p>';
+  return `<p class="muted">${badge(review.verdict)} ${escape(review.note ?? '')}</p>`;
 }
 
 export function investigations(state, selected) {
@@ -281,6 +332,8 @@ export function investigations(state, selected) {
 
 export function dependencies(state, selected) {
   const graph = state.report?.dependencyGraph;
+  const faultIds = faultTraceIds(state.report);
+  const linkedEdges = graph?.edges?.filter(edge => sharesFaultTrace(edge, faultIds)).length ?? 0;
   const releases = selected && !state.deployments.some(d => d.id === selected.id)
     ? [selected, ...state.deployments] : state.deployments;
   const select = `<select id="graph-release" aria-label="Release">${releases.length ? releases.map(d =>
@@ -288,14 +341,22 @@ export function dependencies(state, selected) {
   return `${heading('Dependencies', 'Inspect service calls observed during a deployment window.', select)}
     ${state.detailError ? `<div class="notice">${escape(state.detailError)} ${button('Retry', 'refresh', 'reload-detail')}</div>` : ''}
     <div class="side-stack">
+      ${selected && state.report ? `<section class="panel impact-summary">
+        <div><h2>${escape(selected.serviceKey)} <small>${escape(selected.version)} / ${escape(selected.environmentKey)}</small></h2>
+          <p>${badge(state.report.regression?.status ?? state.report.status)} ${linkedEdges
+            ? `${num(linkedEdges)} ${linkedEdges === 1 ? 'connection shares' : 'connections share'} traces with ranked hypotheses.`
+            : 'Connections reflect sampled calls during this rollout.'}</p></div>
+        <a class="btn" href="${route('investigations', selected.id, state.project?.id)}">Open investigation</a></section>` : ''}
       <section class="panel graph-panel">${panelHead('Service graph', graph?.edges?.length
-    ? `${graph.nodes.length} services · ${graph.edges.length} edges · ${graph.sampledTraceCount} sampled traces` : '', graph ? badge(graph.status) : '')}
-      ${state.detailLoading ? skeleton('Loading trace evidence', 'graph') : graph?.edges?.length ? `<div class="graph-scroll"><div class="graph-stage" role="group" aria-label="Service dependency graph"><canvas class="graph-lines" aria-hidden="true"></canvas></div></div><div class="graph-caption" id="graph-selection-status" role="status" aria-live="polite" aria-atomic="true">${escape(graphSelectionStatus(graph, state.node))}</div>`
+    ? `${graph.nodes.length} services · ${graph.edges.length} ${graph.edges.length === 1 ? 'edge' : 'edges'} · ${graph.sampledTraceCount} sampled traces` : '', graph ? badge(graph.status) : '')}
+      ${state.detailLoading ? skeleton('Loading trace evidence', 'graph') : graph?.edges?.length ? `<div class="map-key"><span><i class="map-rollout"></i>Deployed service</span>
+        ${linkedEdges ? '<span><i class="map-fault"></i>Shared hypothesis trace</span>' : ''}</div>
+        <div class="graph-scroll"><div class="graph-stage" role="group" aria-label="Service dependency graph"><canvas class="graph-lines" aria-hidden="true"></canvas></div></div><div class="graph-caption" id="graph-selection-status" role="status" aria-live="polite" aria-atomic="true">${escape(graphSelectionStatus(graph, state.node))}</div>`
     : state.report?.status === 'PENDING' ? `<div class="panel-body">${empty('Trace evidence is pending')}${button('Check again', 'refresh', 'reload-detail')}</div>`
       : empty(state.report ? 'No service edges available' : 'No deployments to inspect',
         graph?.reason ?? '')}
       </section>
-      ${graph?.edges?.length ? `<section class="panel">${panelHead('Observed calls')}<div id="graph-calls">${graphCalls(graph, state.node)}</div></section>` : ''}
+      ${graph?.edges?.length ? `<section class="panel">${panelHead('Observed calls')}<div id="graph-calls">${graphCalls(graph, state.node, traceSettings(state, selected), faultIds)}</div></section>` : ''}
     </div>`;
 }
 export function graphSelectionStatus(graph, node) {
@@ -305,10 +366,10 @@ export function graphSelectionStatus(graph, node) {
   const outgoing = graph.edges.filter(e => e.source === node).length;
   return `Selected ${node}: ${incoming} incoming, ${outgoing} outgoing edge${incoming + outgoing === 1 ? '' : 's'}. Press Escape to show all edges.`;
 }
-export function graphCalls(graph, node) {
+export function graphCalls(graph, node, settings, traceIds = new Set()) {
   const edges = graph.edges.filter(e => !node || e.source === node || e.target === node);
   return `<div class="table-scroll"><table><thead><tr><th>Caller</th><th>Callee</th><th>Calls</th><th>Traces</th><th>Examples</th></tr></thead><tbody>
-    ${edges.map(e => `<tr><td>${escape(e.source)}</td><td>${escape(e.target)}</td><td class="numeric">${num(e.observedCalls)}</td><td class="numeric">${num(e.traceCount)}</td><td>${traceLinks(e.traceIds)}</td></tr>`).join('')}
+    ${edges.map(e => `<tr><td>${escape(e.source)}</td><td>${escape(e.target)}${sharesFaultTrace(e, traceIds) ? '<small class="fault-label">Shared hypothesis trace</small>' : ''}</td><td class="numeric">${num(e.observedCalls)}</td><td class="numeric">${num(e.traceCount)}</td><td>${traceLinks(e.traceIds, settings)}</td></tr>`).join('')}
     </tbody></table></div>`;
 }
 export function evaluation(state) {

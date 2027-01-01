@@ -91,7 +91,7 @@ class InvestigationIntegrations {
             String text = reply.body().path("text").asString("").strip();
             if (reply.status() != 200 || generatedModel.isEmpty() || generatedModel.length() > 200
                     || text.isEmpty() || text.length() > 10_000) {
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "LangGraph returned no usable investigation");
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The brief service could not generate a brief. Check the model connection and retry.");
             }
             return new Brief(generatedModel, text, historicalDeploymentIds);
         }
@@ -107,7 +107,7 @@ class InvestigationIntegrations {
                         Map.of("role", "user", "content", json.writeValueAsString(evidence)))));
         String answer = reply.body().path("message").path("content").asString("").strip();
         if (reply.status() != 200 || answer.isEmpty() || answer.length() > 10_000) {
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Ollama returned no usable investigation");
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Ollama could not generate a brief. Check the model connection and retry.");
         }
         return new Brief(model, answer, historicalDeploymentIds);
     }

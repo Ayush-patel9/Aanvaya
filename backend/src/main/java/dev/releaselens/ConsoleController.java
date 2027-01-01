@@ -10,14 +10,18 @@ import org.springframework.web.bind.annotation.ResponseBody;
 class ConsoleController {
     private final String grafanaUrl;
 
-    ConsoleController(@Value("${releaselens.grafana-url}") String grafanaUrl) {
+    private final String tempoDatasourceUid;
+
+    ConsoleController(@Value("${releaselens.grafana-url}") String grafanaUrl,
+            @Value("${releaselens.grafana-tempo-uid}") String tempoDatasourceUid) {
         this.grafanaUrl = grafanaUrl;
+        this.tempoDatasourceUid = tempoDatasourceUid;
     }
 
     @GetMapping("/api/v1/console/settings")
     @ResponseBody
     Map<String, String> settings() {
-        return Map.of("grafanaUrl", grafanaUrl);
+        return Map.of("grafanaUrl", grafanaUrl, "tempoDatasourceUid", tempoDatasourceUid);
     }
 
     @GetMapping({"/", "/console", "/console/"})

@@ -1,4 +1,4 @@
-import { escape, releaseActivity } from './views.js';
+import { escape, releaseActivity, sharesFaultTrace } from './views.js';
 import { icon } from './icons.js';
 
 function canvasContext(canvas, width, height) {
@@ -95,7 +95,7 @@ export function activityChart(canvas, state) {
   draw();
 }
 
-export function dependencyGraph(stage, graph, selected) {
+export function dependencyGraph(stage, graph, selected, deployedService, faultIds = new Set()) {
   const nodes = graph.nodes;
   const edges = graph.edges;
   // A bounded three-column layout stays legible even when dependencies contain cycles.
@@ -106,12 +106,13 @@ export function dependencyGraph(stage, graph, selected) {
     outgoing.get(source).add(target);
   }
   const columns = [nodes.filter(n => !incoming.has(n)), nodes.filter(n => incoming.has(n) && outgoing.has(n)),
-    nodes.filter(n => !outgoing.has(n))];
+    nodes.filter(n => incoming.has(n) && !outgoing.has(n))];
   const activeColumns = columns.filter(column => column.length);
   const width = Math.max(stage.parentElement.clientWidth, activeColumns.length * 218);
   const height = Math.max(385, (Math.max(...columns.map(c => c.length)) + 1) * 62);
   stage.style.width = width + 'px';
   stage.style.height = height + 'px';
+  const focused = stage.ownerDocument?.activeElement?.dataset?.node;
   const canvas = stage.querySelector('canvas');
   const ctx = canvasContext(canvas, width, height);
   const color = theme(canvas);
@@ -121,6 +122,8 @@ export function dependencyGraph(stage, graph, selected) {
     if (edge.source === selected) connected.add(edge.target);
     if (edge.target === selected) connected.add(edge.source);
   }
+  const faultNodes = new Set(edges.filter(edge => sharesFaultTrace(edge, faultIds))
+    .flatMap(edge => [edge.source, edge.target]));
   stage.querySelectorAll('.graph-node').forEach(node => node.remove());
   activeColumns.forEach((column, columnIndex) => column.forEach((name, row) => {
     const x = width * (columnIndex + .5) / activeColumns.length;
@@ -128,11 +131,13 @@ export function dependencyGraph(stage, graph, selected) {
     const inCount = edges.filter(edge => edge.target === name).length;
     const outCount = edges.filter(edge => edge.source === name).length;
     points.set(name, { x, y });
-    stage.insertAdjacentHTML('beforeend', `<button type="button" class="graph-node ${selected === name ? 'active' : selected && !connected.has(name) ? 'deemphasized' : ''}"
+    stage.insertAdjacentHTML('beforeend', `<button type="button" class="graph-node ${deployedService === name ? 'rollout-node' : ''} ${faultNodes.has(name) ? 'fault-node' : ''} ${selected === name ? 'active' : selected && !connected.has(name) ? 'deemphasized' : ''}"
       style="left:${x - 72}px;top:${y - 22}px" data-node="${escape(name)}" aria-pressed="${selected === name}"
       aria-label="${escape(`${name}: ${inCount} incoming, ${outCount} outgoing`)}">
-      ${icon('deploy', 15)}<span>${escape(name)}</span></button>`);
+      ${icon(deployedService === name ? 'deploy' : 'stack', 15)}<span><strong>${escape(name)}</strong>
+      <small>${deployedService === name ? 'Deployed service' : `${inCount} in / ${outCount} out`}</small></span></button>`);
   }));
+  [...stage.querySelectorAll('[data-node]')].find(node => node.dataset.node === focused)?.focus({ preventScroll: true });
   for (const edge of edges) {
     const start = points.get(edge.source);
     const end = points.get(edge.target);
@@ -147,11 +152,17 @@ export function dependencyGraph(stage, graph, selected) {
     const startY = start.y + offset;
     const endY = end.y + offset;
     const active = selected && [edge.source, edge.target].includes(selected);
-    ctx.strokeStyle = color(active ? '--accent' : selected ? '--line' : '--muted');
-    ctx.lineWidth = active ? 2 : 1.25;
+    const fault = sharesFaultTrace(edge, faultIds);
+    ctx.strokeStyle = color(selected && !active ? '--line' : fault ? '--map-fault' : active ? '--accent' : '--muted');
+    ctx.lineWidth = active || fault ? 2 : 1.25;
+    ctx.setLineDash(fault ? [5, 3] : []);
     ctx.beginPath();
     ctx.moveTo(from, startY);
     ctx.bezierCurveTo(from + direction * bend, startY, last, endY, to, endY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(to, endY);
     ctx.lineTo(to + Math.sign(last - to) * 7, endY - 4);
     ctx.moveTo(to, endY);
     ctx.lineTo(to + Math.sign(last - to) * 7, endY + 4);

@@ -116,7 +116,7 @@ function startStubServer() {
             after: { requestCount: 500, serverErrorRate: 0.20, p95LatencySeconds: 0.4 },
           },
           changes: { status: 'COLLECTED', files: [] },
-          regression: { status: 'NO_REGRESSION_DETECTED' },
+          regression: { status: release.id === oldId ? 'REGRESSION_DETECTED' : 'NO_REGRESSION_DETECTED' },
           rootCauseAnalysis: { status: 'HYPOTHESES_FOUND', candidates: [{ operation: 'reserve', releaseTraceCount: 2 }] },
           dependencyGraph: {
             status: 'COLLECTED',
@@ -198,6 +198,12 @@ async function main() {
       await page.getByRole('searchbox', { name: 'Search deployments' }).fill('v1-historical');
       const oldRow = page.getByRole('row').filter({ hasText: 'v1-historical' });
       await oldRow.getByText('Regression', { exact: true }).waitFor();
+      await oldRow.getByRole('link', { name: 'Inspect v1-historical' }).click();
+      await page.getByRole('heading', { name: 'Ranked hypotheses' }).waitFor();
+      await page.getByRole('button', { name: 'Regressions', exact: true }).click();
+      await page.locator('.queue-link').filter({ hasText: 'v1-historical' }).waitFor();
+      await page.getByRole('button', { name: 'All', exact: true }).click();
+
 
       const advancedRequests = '**/investigation/advanced';
       let releaseAdvanced;
@@ -223,6 +229,21 @@ async function main() {
       await page.locator('.brief-text').filter({ hasText: 'The observed reserve calls support the investigation.' }).waitFor();
       if (process.env.CONSOLE_REACT_BUNDLE) await page.locator('[data-react-evidence=brief]').waitFor();
       assert.equal(await note.inputValue(), 'Draft review');
+    }
+
+    if (stub) {
+      let attempts = 0;
+      await page.route('**/investigation', async request => {
+        if (++attempts === 1) {
+          await request.fulfill({ json: { status: 'PENDING', phase: 'EVIDENCE' } });
+        } else await request.continue();
+      });
+      await nav.getByRole('link', { name: 'Deployments', exact: true }).click();
+      await nav.getByRole('link', { name: 'Investigations', exact: true }).click();
+      await page.getByText('Analysis in progress', { exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Ranked hypotheses' }).waitFor({ timeout: 12000 });
+      assert.ok(attempts >= 2, 'The pending investigation should refresh automatically');
+      await page.unroute('**/investigation');
     }
 
     // Verify dependency graph keyboard selection and live-region announcement.
