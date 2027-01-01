@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { escape, route, deploymentResults, deploymentStatus, investigations, overview, pages, graphSelectionStatus, evaluation } from '../../backend/src/main/resources/static/console/views.js';
+import { escape, route, deploymentResults, deploymentStatus, investigations, overview, pages, dependencies, graphSelectionStatus, evaluation } from '../../backend/src/main/resources/static/console/views.js';
 import { debouncedSearch } from '../../backend/src/main/resources/static/console/search.js';
 import { client } from '../../backend/src/main/resources/static/console/api.js';
 import { dependencyGraph } from '../../backend/src/main/resources/static/console/graphics.js';
@@ -107,7 +107,7 @@ test('dependency graph draws separate paths for calls in both directions', () =>
   const originalStyle = globalThis.getComputedStyle;
   const paths = [];
   const context = {
-    scale() {}, beginPath() {}, lineTo() {}, moveTo() {}, stroke() {},
+    scale() {}, beginPath() {}, lineTo() {}, moveTo() {}, stroke() {}, setLineDash() {},
     bezierCurveTo(...points) { paths.push(points); },
   };
   const stage = {
@@ -217,8 +217,14 @@ test('API investigation opens the candidate trace in Grafana and renders the sav
   const href = html.match(/href="(https:\/\/staging\.example[^"]+)"/)[1].replaceAll('&amp;', '&');
   const url = new URL(href);
   assert.equal(url.pathname, '/grafana/explore');
-  assert.equal(JSON.parse(url.searchParams.get('panes')).trace.queries[0].query, id);
+  const { trace } = JSON.parse(url.searchParams.get('panes'));
+  assert.equal(trace.queries[0].query, id);
+  assert.equal(trace.queries[0].queryType, 'traceql');
   assert.match(html, /value="CONFIRMED" selected/);
+  state.authUser = { role: 'VIEWER' };
+  assert.doesNotMatch(investigations(state, state.deployments[0]), /Save review/);
+  state.capabilities = { canOperate: true };
+  assert.match(investigations(state, state.deployments[0]), /Save review/);
   state.grafanaUrl = 'javascript:alert(1)';
   assert.doesNotMatch(investigations(state, state.deployments[0]), /Open trace/);
 });
@@ -275,4 +281,39 @@ test('dependency graph selection status announces node and edge details', () => 
   assert.match(graphSelectionStatus(graph, null), /Showing all 1 observed edges across 2 services/);
   assert.match(graphSelectionStatus(graph, 'checkout'), /Selected checkout: 0 incoming, 1 outgoing edge\./);
   assert.match(graphSelectionStatus(graph, 'inventory'), /Selected inventory: 1 incoming, 0 outgoing edge\./);
+});
+
+test('dependency map labels only connections that share a ranked trace', () => {
+  const state = workspace();
+  const traceId = '0123456789abcdef0123456789abcdef';
+  state.grafanaUrl = 'https://grafana.example';
+  state.tempoDatasourceUid = 'custom-tempo';
+  state.report = {
+    status: 'COMPLETE',
+    rootCauseAnalysis: { candidates: [{ releaseTraceIds: [traceId.toUpperCase()] }] },
+    dependencyGraph: {
+      nodes: ['checkout', 'inventory', 'ledger'], sampledTraceCount: 2,
+      edges: [
+        { source: 'checkout', target: 'inventory', observedCalls: 4, traceCount: 1, traceIds: [traceId] },
+        { source: 'checkout', target: 'ledger', observedCalls: 2, traceCount: 1, traceIds: [] },
+      ],
+    },
+  };
+  const html = dependencies(state, state.deployments[0]);
+  assert.equal((html.match(/class="fault-label"/g) ?? []).length, 1);
+  assert.match(html, /<td>inventory<small class="fault-label">/);
+  assert.match(html, /custom-tempo/);
+  assert.match(html, /Open trace/);
+});
+
+test('deployment intake sends its project token without the workspace session cookie', async t => {
+  let request;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    request = { path, ...options };
+    return { ok: true, status: 201, json: async () => ({ id: 'rollout' }) };
+  });
+  await client('ingestion-token').reportDeployment('project', { version: 'v2' });
+  assert.equal(request.path, '/api/v1/ingest/projects/project/deployments');
+  assert.equal(request.credentials, 'omit');
+  assert.equal(request.headers.Authorization, 'Bearer ingestion-token');
 });

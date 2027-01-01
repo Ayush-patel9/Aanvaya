@@ -2,7 +2,7 @@ import { client } from './api.js';
 import { icon } from './icons.js';
 import { debouncedSearch } from './search.js';
 import { activityChart, dependencyGraph } from './graphics.js';
-import { pages, escape, route, overview, deployments, deploymentResults, investigations, advancedEvidence, dependencies, graphCalls, graphSelectionStatus, evaluation, skeleton } from './views.js';
+import { pages, escape, route, overview, deployments, deploymentResults, investigations, advancedEvidence, dependencies, graphCalls, graphSelectionStatus, evaluation, skeleton, pipelineTimeline, faultTraceIds, traceSettings } from './views.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -13,13 +13,14 @@ const state = {
   summaries: new Map(), activity: null, evaluation: null, history: emptyHistory(),
   evaluationRange: {}, evaluationPendingDays: null, evaluationError: '',
   api: null, authUser: null, authMode: 'password', needsBootstrap: false,
-  grafanaUrl: '', days: 7, evaluationDays: 0, service: '', environment: '', filter: '', queue: 'all',
+  grafanaUrl: '', tempoDatasourceUid: '', capabilities: {}, connection: navigator.onLine ? 'Connected' : 'Offline', days: 7, evaluationDays: 0, service: '', environment: '', filter: '', queue: 'all',
   report: null, reviews: [], advanced: null, historicalRelease: null, detailLoading: false, detailError: '', node: null, menu: false,
 };
 let workspaceRequest;
 let evaluationRequest;
 let detailRequest;
 let detailKey = '';
+let detailPoll;
 let toastTimer;
 let restoringSession = true;
 const pendingReviews = new Map();
@@ -153,7 +154,8 @@ function render() {
   } else {
     content = project ? views[page.view](viewState, selected)
     : `<div class="heading"><div><h1>No projects yet</h1><p>Register a project and its deployment targets to start monitoring releases.</p></div></div>
-      <a class="btn" href="https://github.com/Ayush-patel9/Aanvaya/blob/main/README.md#api">Project setup ${icon('external', 14)}</a>`;
+      ${state.authUser?.role === 'ADMIN' ? '<button type="button" class="btn primary" data-action="create-project">Create project</button>'
+        : '<p class="muted">A workspace administrator can register a project and grant access.</p>'}`;
   }
 
   app.innerHTML = `<div class="shell"><aside class="sidebar ${state.menu ? 'open' : ''}" id="sidebar" aria-label="Sidebar">
@@ -164,13 +166,13 @@ function render() {
       </button>
       <nav aria-label="Main navigation">${Object.entries(pages).map(([key, [name, glyph]]) =>
         `<a class="nav-link" href="${route(key, null, project?.id)}" ${key === page.view ? 'aria-current="page"' : ''}>${icon(glyph, 17)}${name}</a>`).join('')}</nav>
-      <div class="sidebar-footer"><div class="source-status"><span class="inline"><i class="dot"></i>Connected</span>
+      <div class="sidebar-footer"><div class="source-status"><span class="inline" id="connection-status" role="status" data-status="${state.connection}"><i class="dot"></i>${state.connection}</span>
         <button type="button" data-action="connect">Manage</button></div></div>
     </aside><div><header class="topbar"><div class="crumbs">
       <button class="btn icon-btn mobile-menu" data-action="menu" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="${state.menu}">${icon('menu', 17)}</button>
       <span class="muted">${escape(label)}</span>${icon('right', 12)}<strong>${current}</strong></div>
       <div class="top-actions">
-        <button class="btn search-button" data-action="search" aria-label="Search workspace">${icon('search', 16)}<span>Search workspace</span><kbd class="kbd">⌘ K</kbd></button>
+        <button class="btn search-button" data-action="search" aria-label="Search workspace">${icon('search', 16)}<span>Search workspace</span><kbd class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd></button>
         <button class="btn icon-btn" data-action="refresh" aria-label="Refresh data" title="Refresh data">${icon('refresh', 16)}</button>
       </div></header>
       <main id="main" class="content" tabindex="-1">${content}</main></div></div>`;
@@ -197,10 +199,12 @@ function draw() {
   const chart = app.querySelector('.chart');
   if (chart) activityChart(chart, state);
   const stage = app.querySelector('.graph-stage');
-  if (stage) dependencyGraph(stage, state.report.dependencyGraph, state.node);
+  if (stage) dependencyGraph(stage, state.report.dependencyGraph, state.node, selectedDeployment()?.serviceKey, faultTraceIds(state.report));
 }
 
 function renderAdvancedEvidence() {
+  const timeline = app.querySelector('#pipeline-timeline');
+  if (timeline) timeline.innerHTML = pipelineTimeline(state.report, selectedDeployment(), state.advanced?.processing);
   const evidence = app.querySelector('#advanced-evidence');
   if (!evidence) return;
   unmountBrief?.();
@@ -220,7 +224,7 @@ function mountBrief() {
   });
 }
 
-async function loadDetail(force = false) {
+async function loadDetail(force = false, background = false) {
   const page = locationRoute();
   const selected = selectedDeployment(page);
   const show = ['investigations', 'dependencies'].includes(page.view);
@@ -228,11 +232,13 @@ async function loadDetail(force = false) {
   const linkedId = state.api && /^[0-9a-f-]{36}$/i.test(page.id ?? '') ? page.id : '';
   const key = show && inProject ? selected?.id ?? linkedId : '';
   if (!force && key === detailKey) return;
+  clearTimeout(detailPoll);
   detailKey = key;
   detailRequest?.abort();
-  Object.assign(state, { report: null, reviews: [], advanced: null, historicalRelease: null, currentBaselineId: undefined, detailError: '', node: null });
-  state.detailLoading = Boolean(key && state.api && state.project);
-  if (!state.detailLoading) return;
+  if (!background) Object.assign(state, { report: null, reviews: [], advanced: null, historicalRelease: null, currentBaselineId: undefined, detailError: '', node: null, briefError: '' });
+  const canLoad = Boolean(key && state.api && state.project);
+  state.detailLoading = canLoad && !background;
+  if (!canLoad) return;
   const pending = new AbortController();
   detailRequest = pending;
   try {
@@ -249,13 +255,19 @@ async function loadDetail(force = false) {
     ]);
     if (!pending.signal.aborted) {
       Object.assign(state, { detailLoading: false, report, reviews, historicalRelease: historical?.deployment ?? null,
-        currentBaselineId: current?.previousDeploymentId });
+        currentBaselineId: current?.previousDeploymentId, detailError: '' });
+      if (historical?.deployment) {
+        state.deployments = [...state.deployments, historical.deployment]
+          .sort((left, right) => Date.parse(right.deployedAt) - Date.parse(left.deployedAt));
+      }
       state.summaries.set(key, {
         deploymentId: key, status: report.status, regressionStatus: report.regression?.status,
         candidateCount: report.rootCauseAnalysis?.candidates?.length ?? 0,
         dependencyStatus: report.dependencyGraph?.status,
       });
       render();
+      if (report.status === 'PENDING') detailPoll = setTimeout(() => loadDetail(true, true), 5000);
+      else if (background) loadEvaluation();
       const advanced = await state.api.advanced(projectId, key, pending.signal).catch(() => null);
       if (!pending.signal.aborted) {
         state.advanced = advanced;
@@ -264,14 +276,34 @@ async function loadDetail(force = false) {
       return;
     }
   } catch (error) {
+    if (!pending.signal.aborted && background) {
+      detailPoll = setTimeout(() => loadDetail(true, true), 10000);
+      return;
+    }
     if (!pending.signal.aborted) state.detailError = error.message;
   }
   if (!pending.signal.aborted) { state.detailLoading = false; render(); }
 }
 
+function connectionStatus(status) {
+  state.connection = status;
+  const indicator = app.querySelector('#connection-status');
+  if (indicator) {
+    indicator.dataset.status = status;
+    indicator.lastChild.textContent = status;
+  }
+}
+
+window.addEventListener('offline', () => connectionStatus('Offline'));
+window.addEventListener('online', () => connectionStatus('Reconnecting'));
+
 function disconnect() {
+  clearTimeout(detailPoll);
+  if (dialog.open) dialog.close();
+  dialog.replaceChildren();
   workspaceRequest?.abort();
   evaluationRequest?.abort();
+  clearTimeout(detailPoll);
   detailRequest?.abort();
   historySearch.cancel();
   quickSearch.cancel();
@@ -294,6 +326,7 @@ async function loadWorkspace(project, api = state.api, projects = state.projects
   const result = project ? await api.workspace(project.id, request.signal)
     : { deployments: [], summaries: [], activity: null, services: [], environments: [] };
   if (request.signal.aborted || (routeProjectId && locationRoute().projectId !== routeProjectId)) return;
+  clearTimeout(detailPoll);
   detailRequest?.abort();
   historySearch.cancel();
   detailKey = '';
@@ -302,7 +335,8 @@ async function loadWorkspace(project, api = state.api, projects = state.projects
     Object.assign(state, { evaluation: null, evaluationDays: 0, evaluationRange: {},
       evaluationPendingDays: null, evaluationError: '' });
   }
-  Object.assign(state, { api, project, projects, deployments: result.deployments,
+  connectionStatus('Connected');
+  Object.assign(state, { api, project, projects, capabilities: result.capabilities ?? {}, deployments: result.deployments,
     services: result.services, environments: result.environments, activity: result.activity,
     summaries: new Map(result.summaries.map(s => [s.deploymentId, s])),
     report: null, reviews: [], advanced: null, historicalRelease: null, detailLoading: false, detailError: '' });
@@ -364,7 +398,80 @@ function connectionDialog() {
 function workspaceDialog() {
   openDialog('Switch project', `<div class="search-results">${state.projects.length ? state.projects.map(project =>
     `<button class="btn" data-project="${escape(project.id)}">${icon('stack', 15)} ${escape(project.name)}${project.id === state.project?.id ? icon('check', 14) : ''}</button>`).join(' ')
-    : '<p class="muted">No registered projects.</p>'}</div>`);
+    : '<p class="muted">No registered projects.</p>'}</div>
+    ${state.authUser?.role === 'ADMIN' ? '<div class="dialog-actions"><button class="btn primary" data-action="create-project">Create project</button></div>' : ''}`);
+}
+
+const setupField = (name, label, attributes = '') =>
+  `<label>${label}<input class="field" name="${name}" ${attributes} required></label>`;
+
+function setupDialog(action, title, fields) {
+  openDialog(title, `<form id="setup-form" data-setup="${action}" class="setup-form">${fields}
+    <p role="alert" class="setup-error"></p><button class="btn primary" type="submit">${title}</button></form>`);
+}
+
+function createProjectDialog() {
+  setupDialog('project', 'Create project',
+    setupField('name', 'Project name', 'maxlength="120"') +
+    setupField('slug', 'Project slug', 'maxlength="63" pattern="[a-z0-9]+(?:-[a-z0-9]+)*"') +
+    setupField('repository', 'GitHub repository (owner/name)', 'maxlength="150"'));
+}
+
+function targetDialog() {
+  setupDialog('target', 'Register deployment target',
+    '<label>Target type<select name="kind"><option value="services">Service</option><option value="environments">Environment</option></select></label>' +
+    setupField('key', 'Target name', 'maxlength="63" pattern="[a-z0-9]+(?:-[a-z0-9]+)*"'));
+}
+
+function ingestDialog() {
+  const select = (name, label, items) => `<label>${label}<select name="${name}" required>${items.map(({key}) =>
+    `<option value="${escape(key)}">${escape(key)}</option>`).join('')}</select></label>`;
+  setupDialog('deployment', 'Report deployment',
+    select('serviceKey', 'Service', state.services) + select('environmentKey', 'Environment', state.environments) +
+    setupField('externalDeploymentId', 'Deployment ID', 'maxlength="200"') +
+    setupField('version', 'Release version', 'maxlength="150"') +
+    setupField('commitSha', 'Commit SHA', 'pattern="[0-9a-fA-F]{40}|[0-9a-fA-F]{64}"') +
+    setupField('deployedAt', 'Deployed at (ISO 8601 with time zone)', 'maxlength="40"') +
+    setupField('token', 'Project ingestion token', 'type="password" autocomplete="off"'));
+  dialog.querySelector('[name="deployedAt"]').value = new Date().toISOString();
+}
+
+async function saveSetup(action, data) {
+  const { api, project } = state;
+  if (action === 'project') {
+    const next = await api.createProject(data);
+    if (api !== state.api) return;
+    const projects = [...state.projects, next.project];
+    let setupReady = false;
+    try {
+      await loadWorkspace(next.project, api, projects);
+      setupReady = state.project?.id === next.project.id;
+      if (setupReady) location.hash = route('overview', null, next.project.id);
+    } catch {
+      if (api !== state.api) return;
+      state.projects = projects;
+      render();
+    }
+    if (api !== state.api) return;
+    openDialog('Project created', `<p>Copy this ingestion token now to use in your deployment workflow or to report a deployment here.</p>
+      <input class="field" aria-label="New ingestion token" readonly value="${escape(next.ingestionToken)}">
+      ${setupReady ? '<div class="dialog-actions"><button class="btn" data-action="register-target">Register deployment target</button></div>'
+        : '<p>Close this dialog and use the project switcher to resume setup.</p>'}`);
+    return;
+  }
+  if (action === 'target') {
+    await api.registerTarget(project.id, data.kind, data.key);
+    if (api !== state.api || project.id !== state.project?.id) return;
+    await loadWorkspace(project);
+    toast('Deployment target registered');
+  } else {
+    const { token, ...deployment } = data;
+    const saved = await client(token.trim()).reportDeployment(project.id, { ...deployment, repository: project.repository });
+    if (api !== state.api || project.id !== state.project?.id) return;
+    await loadWorkspace(project);
+    location.hash = route('investigations', saved.id, project.id);
+    toast('Deployment recorded');
+  }
 }
 
 const historySearch = debouncedSearch(async ({ api, project, query, service, environment, offset }, signal) => {
@@ -428,7 +535,10 @@ function searchDialog() {
 }
 
 dialog.addEventListener('close', () => {
-  if (!dialog.open) quickSearch.cancel();
+  if (!dialog.open) {
+    quickSearch.cancel();
+    dialog.replaceChildren();
+  }
 });
 
 async function updateInvestigation(button, action) {
@@ -442,11 +552,15 @@ async function updateInvestigation(button, action) {
   try {
     const result = await api[action](project.id, deployment);
     if (api === state.api && project === state.project && deployment === detailKey && state.advanced) {
+      state.briefError = '';
       state.advanced[action === 'generateBrief' ? 'brief' : 'issue'] = result;
       renderAdvancedEvidence();
     }
   } catch (error) {
-    toast(error.message);
+    if (action === 'generateBrief' && api === state.api && project === state.project && deployment === detailKey) {
+      state.briefError = error.message;
+      renderAdvancedEvidence();
+    } else toast(error.message);
     if (action === 'createIssue' && api === state.api && project === state.project && deployment === detailKey) {
       await loadDetail(true);
     }
@@ -459,6 +573,7 @@ const actions = {
   'generate-brief': button => updateInvestigation(button, 'generateBrief'),
   'create-issue': button => updateInvestigation(button, 'createIssue'),
   connect: connectionDialog, workspace: workspaceDialog, search: searchDialog,
+  'create-project': createProjectDialog, 'register-target': targetDialog, 'report-deployment': ingestDialog,
   'toggle-auth-mode': () => {
     state.authMode = state.authMode === 'token' ? 'password' : 'token';
     const welcomeEl = app.querySelector('.welcome');
@@ -497,7 +612,12 @@ const actions = {
       await loadWorkspace(project, api, projects);
       toast('Workspace refreshed');
     }
-    catch (error) { if (error.name !== 'AbortError') toast(error.message); }
+    catch (error) {
+      if (error.name !== 'AbortError' && api === state.api) {
+        connectionStatus(navigator.onLine ? 'Refresh failed' : 'Offline');
+        toast(error.message);
+      }
+    }
     finally { button.disabled = false; }
   },
 };
@@ -533,7 +653,7 @@ document.addEventListener('click', async event => {
     draw();
     const newButton = [...app.querySelectorAll('[data-node]')].find(button => button.dataset.node === clicked);
     newButton?.focus({ preventScroll: true });
-    app.querySelector('#graph-calls').innerHTML = graphCalls(state.report.dependencyGraph, state.node);
+    app.querySelector('#graph-calls').innerHTML = graphCalls(state.report.dependencyGraph, state.node, traceSettings(state, selectedDeployment()), faultTraceIds(state.report));
     const status = app.querySelector('#graph-selection-status');
     if (status) status.textContent = graphSelectionStatus(state.report.dependencyGraph, state.node);
   }
@@ -612,13 +732,15 @@ async function saveReview({ api, projectId, deployment, rank, data, form }) {
 
 document.addEventListener('submit', async event => {
   const form = event.target;
-  if (form.id !== 'connection-form' && !form.dataset.review) return;
+  if (form.id !== 'connection-form' && !form.dataset.review && !form.dataset.setup) return;
   event.preventDefault();
   const submit = form.querySelector('[type="submit"]');
   const data = Object.fromEntries(new FormData(form));
   submit.disabled = true;
   try {
-    if (form.id === 'connection-form') {
+    if (form.dataset.setup) {
+      await saveSetup(form.dataset.setup, data);
+    } else if (form.id === 'connection-form') {
       let api;
       let profile;
       if (state.authMode === 'token') {
@@ -634,6 +756,7 @@ document.addEventListener('submit', async event => {
       state.authUser = profile;
       const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
       state.grafanaUrl = settings.grafanaUrl;
+      state.tempoDatasourceUid = settings.tempoDatasourceUid;
       await loadWorkspace(routedProject(projects) ?? projects[0], api, projects);
       window.scrollTo(0, 0);
       app.querySelector('#main')?.focus({ preventScroll: true });
@@ -647,7 +770,7 @@ document.addEventListener('submit', async event => {
       await saveReview({ api, projectId: project.id, deployment: deployment.id, rank, data, form });
     }
   } catch (error) {
-    const message = form.querySelector('#connection-error');
+    const message = form.querySelector('#connection-error, .setup-error');
     if (message) message.textContent = error.message;
     else toast(error.message);
   } finally {
@@ -673,7 +796,7 @@ document.addEventListener('keydown', event => {
         const restored = [...app.querySelectorAll('[data-node]')].find(button => button.dataset.node === previous);
         restored?.focus({ preventScroll: true });
         const calls = app.querySelector('#graph-calls');
-        if (calls) calls.innerHTML = graphCalls(state.report.dependencyGraph, null);
+        if (calls) calls.innerHTML = graphCalls(state.report.dependencyGraph, null, traceSettings(state, selectedDeployment()), faultTraceIds(state.report));
         const status = app.querySelector('#graph-selection-status');
         if (status) status.textContent = graphSelectionStatus(state.report.dependencyGraph, null);
       }
@@ -727,6 +850,7 @@ async function restoreSession() {
     state.authUser = profile;
     const [projects, settings] = await Promise.all([api.projects(), api.settings()]);
     state.grafanaUrl = settings.grafanaUrl;
+      state.tempoDatasourceUid = settings.tempoDatasourceUid;
     await loadWorkspace(routedProject(projects) ?? projects[0], api, projects);
   } catch {}
   restoringSession = false;

@@ -12,7 +12,7 @@ function readCookie(name) {
 
 export function client(token = '') {
   async function request(path, options = {}) {
-    const { body, method = 'GET', signal } = options;
+    const { body, method = 'GET', signal, credentials = 'same-origin' } = options;
     const headers = {
       Accept: 'application/json',
       ...(token && { Authorization: `Bearer ${token}` }),
@@ -23,7 +23,7 @@ export function client(token = '') {
       if (xsrf) headers['X-XSRF-TOKEN'] = xsrf;
     }
     const res = await fetch('/api/v1' + path, {
-      method, signal, cache: 'no-store', credentials: 'same-origin',
+      method, signal, cache: 'no-store', credentials,
       headers,
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -58,19 +58,27 @@ export function client(token = '') {
       method: 'POST', body: { name, role, ...(expiresInDays ? { expiresInDays } : {}) },
     }),
     revokeApiKey: id => request(`/api-keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    createProject: body => request('/projects', { method: 'POST', body }),
+    registerTarget: (project, kind, key) => request(`/projects/${project}/${kind}`, {
+      method: 'POST', body: { key },
+    }),
+    reportDeployment: (project, body) => request(`/ingest/projects/${project}/deployments`, {
+      method: 'POST', body, credentials: 'omit',
+    }),
     projects: signal => request('/projects?limit=100', { signal }),
     settings: () => request('/console/settings'),
     workspace: async (project, signal) => {
       const path = `/projects/${project}`;
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-      const [deployments, summaries, activity, services, environments] = await Promise.all([
+      const [deployments, summaries, activity, services, environments, capabilities] = await Promise.all([
         request(path + '/deployments?limit=100', { signal }),
         request(path + '/investigations', { signal }),
         request(path + '/deployments/activity?' + new URLSearchParams({ zone }), { signal }),
         request(path + '/services?limit=100', { signal }),
         request(path + '/environments?limit=100', { signal }),
+        request(path + '/members/capabilities', { signal }),
       ]);
-      return { deployments, summaries, activity, services, environments };
+      return { deployments, summaries, activity, services, environments, capabilities };
     },
     investigationSummaries: (project, ids, signal) => {
       const params = new URLSearchParams();

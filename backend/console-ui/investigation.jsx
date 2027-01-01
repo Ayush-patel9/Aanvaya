@@ -4,11 +4,11 @@ import { createRoot } from 'react-dom/client';
 function RolloutMetrics({ before, after, baselineVersion, releaseVersion }) {
   const percent = value => value == null ? '—' : `${(value * 100).toFixed(1)}%`;
   const millis = value => value == null ? '—' : `${Math.round(value * 1000)} ms`;
-  const count = value => value == null ? '—' : value.toLocaleString();
+  const count = value => value == null ? '—' : Math.round(value).toLocaleString();
   const metrics = [
     ['HTTP 5xx rate', 'serverErrorRate', percent],
     ['p95 latency', 'p95LatencySeconds', millis],
-    ['Requests', 'requestCount', count],
+    ['Estimated requests', 'requestCount', count],
   ];
   return <table>
     <thead><tr>
